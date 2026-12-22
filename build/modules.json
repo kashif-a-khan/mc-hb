@@ -1,0 +1,18 @@
+[
+  "gptPreAuction",
+  "userId",
+  "sharedIdSystem",
+  "priceFloors",
+  "debugging",
+  "pubmaticBidAdapter",
+  "ixBidAdapter",
+  "rubiconBidAdapter",
+  "openxBidAdapter",
+  "kargoBidAdapter",
+  "taboolaBidAdapter",
+  "teadsBidAdapter",
+  "adkernelBidAdapter",
+  "inmobiBidAdapter",
+  "smarthubBidAdapter",
+  "rediadsBidAdapter"
+]

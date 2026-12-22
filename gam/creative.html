@@ -1,0 +1,31 @@
+<script>
+  /* MCHB Prebid creative – GAM third-party creative, SafeFrame OFF */
+  (function () {
+    var adId = "%%PATTERN:hb_adid%%";
+    var NS = "mcpbjs";
+    if (!adId || adId.indexOf("%%PATTERN:") === 0) {
+      console.log("MCHB creative: missing hb_adid");
+      return;
+    }
+    var w = window, pb = null, blocked = 0;
+    for (var i = 0; i < 10; i++) {
+      try {
+        if (w[NS] && typeof w[NS].renderAd === "function") { pb = w[NS]; break; }
+      } catch (e) {
+        blocked++;
+      }
+      if (w === w.top) break;
+      w = w.parent;
+    }
+    if (!pb) {
+      console.log("MCHB creative: " + NS + " not found" +
+        (blocked ? " (" + blocked + " cross-origin frame(s) – is SafeFrame on?)" : ""));
+      return;
+    }
+    try {
+      pb.renderAd(document, adId);
+    } catch (e) {
+      console.log("MCHB creative: renderAd threw", e);
+    }
+  })();
+</script>

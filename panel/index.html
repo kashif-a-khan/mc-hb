@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>MCHB – Header bidding panel</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f5f6f8; --surface-1: #ffffff; --border: #e3e5e8; --grid: #eceef1;
+    --text-primary: #191919; --text-secondary: #666666; --accent: #257de0;
+    --good: #008a17; --bad: #d03b3c;
+    --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+    --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #111214; --surface-1: #191919; --border: #2c2e31; --grid: #26282b;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced;
+      --good: #0aac23; --bad: #eb6263;
+      --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+      --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text-primary); }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; background: var(--surface-1); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 16px; margin: 0; }
+  header .sub { color: var(--text-secondary); font-size: 12px; }
+  nav { display: flex; gap: 4px; margin-left: auto; }
+  nav button { background: none; border: 0; padding: 8px 12px; border-radius: 6px; cursor: pointer; color: var(--text-secondary); font: inherit; }
+  nav button.on { background: var(--bg); color: var(--text-primary); font-weight: 600; }
+  main { padding: 20px; max-width: 1280px; margin: 0 auto; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { font-size: 14px; margin: 0 0 12px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
+  .seg button { border: 0; background: none; padding: 7px 12px; cursor: pointer; font: inherit; color: var(--text-secondary); }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button.on { background: var(--accent); color: #fff; }
+  input, select { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); color: var(--text-primary); }
+  .btn { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  .btn.ghost { background: none; color: var(--accent); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .tile .k { color: var(--text-secondary); font-size: 12px; }
+  .tile .v { font-size: 22px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .tile .s { color: var(--text-secondary); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--grid); text-align: right; white-space: nowrap; }
+  th { color: var(--text-secondary); font-weight: 500; font-size: 12px; cursor: pointer; user-select: none; position: sticky; top: 0; background: var(--surface-1); }
+  th:first-child, td:first-child { text-align: left; }
+  tfoot td { font-weight: 600; border-top: 1px solid var(--border); }
+  .scroll { overflow-x: auto; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: 260px; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12); display: none; min-width: 170px; z-index: 3; }
+  .tip b { display: block; margin-bottom: 4px; }
+  .tip div { display: flex; justify-content: space-between; gap: 12px; }
+  .muted { color: var(--text-secondary); }
+  .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; display: none; }
+  .msg.err { display: block; background: rgba(208,59,60,.1); color: var(--bad); }
+  .msg.ok { display: block; background: rgba(0,138,23,.1); color: var(--good); }
+  .msg.info { display: block; background: rgba(37,125,224,.1); color: var(--accent); }
+  .switch { position: relative; display: inline-block; width: 40px; height: 22px; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: var(--border); border-radius: 22px; transition: .15s; cursor: pointer; }
+  .switch span::before { content: ""; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+  .switch input:checked + span { background: var(--good); }
+  .switch input:checked + span::before { transform: translateX(18px); }
+  .changed td { background: rgba(242,166,0,.12); }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+  .demo { background: #f2a600; color: #191919; font-weight: 700; padding: 2px 8px; border-radius: 4px; font-size: 11px; }
+  label.f { display: block; margin-bottom: 10px; }
+  label.f span { display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+  label.f input { width: 100%; max-width: 460px; }
+</style>
+<style>
+  .drop { border: 2px dashed var(--border); border-radius: 10px; padding: 22px; text-align: center; color: var(--text-secondary); cursor: pointer; }
+  .drop.over { border-color: var(--accent); color: var(--accent); }
+  ol.how { margin: 8px 0 0 18px; padding: 0; color: var(--text-secondary); }
+  ol.how li { margin: 3px 0; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>MCHB header bidding</h1><div class="sub">Moneycontrol web + WAP</div></div>
+  <span class="demo" id="demoBadge" hidden>DEMO DATA</span>
+  <nav>
+    <button data-tab="stats" class="on">Stats</button>
+    <button data-tab="partners">Partners</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+</header>
+
+<main>
+  <div class="msg" id="msg"></div>
+
+  <!-- STATS -->
+  <section id="tab-stats">
+    <div class="card">
+      <div class="drop" id="drop">
+        <b>Drop a GAM report CSV here</b> or click to choose a file
+        <input type="file" id="file" accept=".csv,text/csv" hidden>
+        <div id="reportInfo" style="margin-top:6px;font-size:12px"></div>
+      </div>
+      <details style="margin-top:10px">
+        <summary class="muted" style="cursor:pointer">How to make the report in GAM</summary>
+        <ol class="how">
+          <li>Reports → <b>New report</b>, date range as you like.</li>
+          <li>Dimensions: <b>Date</b>, <b>Bidder</b>. Optional: <b>Ad unit (top level)</b> to split Desktop / WAP.</li>
+          <li>Metrics: <b>Total impressions</b>, <b>Total CPM and CPC revenue</b>. Optional: <b>Total clicks</b>.</li>
+          <li>Filter: <b>Demand channel</b> is <i>Header bidding</i>.</li>
+          <li>Run → <b>Export → CSV</b>, then drop the file here. It stays in this browser only.</li>
+          <li class="muted">Using Price Priority line items instead? Use the <b>Key-values</b> dimension (<code>hb_bidder=…</code>) filtered to the MCHB order – that works too.</li>
+        </ol>
+      </details>
+    </div>
+
+    <div id="statsBody" hidden>
+      <div class="filters">
+        <div class="seg" id="prof">
+          <button data-p="" class="on">All</button>
+          <button data-p="desktop">Desktop</button>
+          <button data-p="wap">WAP</button>
+        </div>
+        <span class="muted" id="rangeLabel"></span>
+        <label class="muted" style="margin-left:auto">Report currency
+          <select id="cur"><option value="INR">₹ INR</option><option value="USD">$ USD</option></select></label>
+        <label class="muted">USD→INR <input id="fx" type="number" step="0.01" style="width:80px"></label>
+      </div>
+
+      <div class="tiles" id="tiles"></div>
+
+      <div class="card">
+        <h2>Partners</h2>
+        <div class="scroll"><table id="ptable"></table></div>
+        <p class="muted" style="margin:10px 0 0;font-size:12px">
+          From GAM: header bidding impressions and revenue per bidder. With header bidding trafficking revenue is the actual winning bid; with line items it is the price-bucket rate (slightly under the bid). SSP reports are the billing source.
+        </p>
+      </div>
+
+      <div class="grid2">
+        <div class="card"><h2>Revenue per day (₹)</h2><div class="legend" id="lg1"></div><div class="chart" id="c1"></div></div>
+        <div class="card"><h2>Impressions per day</h2><div class="legend" id="lg2"></div><div class="chart" id="c2"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PARTNERS -->
+  <section id="tab-partners" hidden>
+    <div class="card">
+      <h2>Demand partners</h2>
+      <p class="muted" style="margin-top:0">Saving commits <code>config/config.json</code> to GitHub. The build Action runs and the change is live on the site in about 3–5 minutes
+        (<a id="actionsLink" target="_blank" rel="noopener">see builds</a>). A partner turned on with placeholder IDs will just return no bids.</p>
+      <div class="scroll"><table id="btable"></table></div>
+      <p style="margin:14px 0 0"><label>Auction timeout <input type="number" id="timeout" min="300" max="3000" step="50" style="width:90px"> ms</label></p>
+      <p style="margin:14px 0 0">
+        <button class="btn" id="save" disabled>Save &amp; publish</button>
+        <button class="btn ghost" id="discard" disabled>Discard</button>
+        <span class="muted" id="ver" style="margin-left:10px"></span>
+      </p>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" hidden>
+    <div class="card">
+      <h2>GitHub</h2>
+      <label class="f"><span>Repository</span><input id="sRepo" placeholder="kashif-a-khan/mc-hb"></label>
+      <label class="f"><span>Branch</span><input id="sBranch" placeholder="main"></label>
+      <label class="f"><span>Fine-grained token (Contents: read &amp; write on this repo only)</span><input id="sTok" type="password" autocomplete="off"></label>
+      <label class="f"><span>Your name (added to commit messages)</span><input id="sUser"></label>
+      <button class="btn" id="sSave">Save</button>
+      <p class="muted" style="font-size:12px">Saved only in this browser. Anyone who can use this browser profile can change the config, so use it on your own machine.
+        Add <code>?demo=1</code> to the URL to preview with sample data.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (s) { return document.querySelector(s); };
+  var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
+  var DEMO = /[?&]demo=1/.test(location.search);
+  var CONFIG_PATH = "config/config.json";
+  var PARTNER_ORDER = ["pubmatic", "rubicon", "ix", "openx", "teads", "taboola", "kargo", "adkernel", "inmobi", "jambojar", "rediads", "ogury"];
+  var NAMES = { pubmatic: "PubMatic", rubicon: "Magnite", ix: "Index Exchange", openx: "OpenX", teads: "Teads", taboola: "Taboola", kargo: "Kargo", adkernel: "AdKernel", inmobi: "InMobi", jambojar: "Jambojar (SmartHub)", rediads: "Rediads", ogury: "Ogury" };
+
+  /* ---------- storage ---------- */
+  function get(k, d) { try { var v = localStorage.getItem("mchb_" + k); return v == null ? d : v; } catch (e) { return d; } }
+  function set(k, v) { try { localStorage.setItem("mchb_" + k, v); } catch (e) {} }
+  var S = {
+    repo: get("repo", "kashif-a-khan/mc-hb"), branch: get("branch", "main"), tok: get("tok", ""),
+    user: get("user", ""), fx: Number(get("fx", "85")), cur: get("cur", "INR")
+  };
+
+  function msg(text, kind) { var m = $("#msg"); m.className = "msg" + (text ? " " + kind : ""); m.textContent = text || ""; }
+  function esc(x) { return String(x).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+  /* ---------- tabs ---------- */
+  $$("nav button").forEach(function (b) {
+    b.onclick = function () {
+      $$("nav button").forEach(function (x) { x.classList.toggle("on", x === b); });
+      ["stats", "partners", "settings"].forEach(function (t) { $("#tab-" + t).hidden = t !== b.dataset.tab; });
+      msg("");
+      if (b.dataset.tab === "partners") loadConfig();
+      if (b.dataset.tab === "stats") render();
+    };
+  });
+
+  /* ---------- formatting ---------- */
+  var nf0 = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 });
+  var nf2 = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function pct(a, b) { return b ? (a / b * 100).toFixed(1) + "%" : "–"; }
+  function usd(x) { return "$" + nf2.format(x); }
+  function inr(x) { return "₹" + (Math.abs(x) < 1000 ? nf2.format(x) : nf0.format(x)); }
+  function short(x) {
+    if (x >= 1e7) return (x / 1e7).toFixed(2) + " Cr";
+    if (x >= 1e5) return (x / 1e5).toFixed(2) + " L";
+    return nf0.format(x);
+  }
+  function label(b) { return NAMES[b] || b; }
+  // colour follows the partner (fixed slot by PARTNER_ORDER), never its rank
+  function colorOf(b) { var i = PARTNER_ORDER.indexOf(b); return "var(--series-" + ((i === -1 ? 7 : i) % 8 + 1) + ")"; }
+
+  /* ================= STATS (GAM CSV) ================= */
+
+  var report = null; // { name, rows:[{date, profile, bidder, imp, rev, clicks}], hasProfile, hasClicks, cur }
+  try { report = JSON.parse(get("report", "null")); } catch (e) { report = null; }
+  var state = { profile: "", sort: "rev", dir: -1 };
+
+  function parseCSV(text) {
+    var rows = [], row = [], f = "", q = false;
+    text = text.replace(/^﻿/, "");
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+        else f += c;
+      } else if (c === '"') q = true;
+      else if (c === ",") { row.push(f); f = ""; }
+      else if (c === "\n" || c === "\r") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        row.push(f); rows.push(row); row = []; f = "";
+      } else f += c;
+    }
+    if (f || row.length) { row.push(f); rows.push(row); }
+    return rows;
+  }
+
+  var MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function normDate(s) {
+    s = String(s || "").trim();
+    var m;
+    if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return m[1] + "-" + pad(+m[2]) + "-" + pad(+m[3]);
+    if ((m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/))) return m[3] + "-" + pad(+m[2]) + "-" + pad(+m[1]); // dd/mm/yyyy
+    if ((m = s.match(/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})$/)) && MON[m[1].toLowerCase()]) return m[3] + "-" + pad(MON[m[1].toLowerCase()]) + "-" + pad(+m[2]);
+    if ((m = s.match(/^(\d{1,2}) ([A-Za-z]{3})[a-z]*\.? (\d{4})$/)) && MON[m[2].toLowerCase()]) return m[3] + "-" + pad(MON[m[2].toLowerCase()]) + "-" + pad(+m[1]);
+    return null;
+  }
+  // GAM's Bidder dimension shows display names; map them to Prebid bidder codes
+  var BIDDER_NAMES = { "pubmatic": "pubmatic", "magnite": "rubicon", "rubicon": "rubicon", "rubicon project": "rubicon", "magnite dv+": "rubicon",
+    "magnite fka rubicon project": "rubicon", "index exchange": "ix", "ix": "ix", "openx": "openx", "teads": "teads", "taboola": "taboola", "kargo": "kargo", "adkernel": "adkernel", "inmobi": "inmobi", "jambojar": "jambojar", "smarthub": "jambojar", "rediads": "rediads", "ogury": "ogury" };
+  function bidderCode(name) {
+    var n = String(name || "").trim().toLowerCase().replace(/\s*\(.*\)\s*$/, "").replace(/,? inc\.?$|,? ltd\.?$/, "");
+    if (!n) return null;
+    return BIDDER_NAMES[n] || n.replace(/[^a-z0-9]+/g, "_");
+  }
+  function numOf(s) { var x = parseFloat(String(s || "").replace(/[^0-9.\-]/g, "")); return isFinite(x) ? x : 0; }
+
+  function readReport(text, name) {
+    var rows = parseCSV(text).filter(function (r) { return r.some(function (c) { return c.trim(); }); });
+    var hi = -1, H = null;
+    for (var i = 0; i < Math.min(rows.length, 30); i++) {
+      if (rows[i].some(function (c) { return /key-?values?|hb_bidder|^\s*bidder\s*$/i.test(c) && !/\bid\b/i.test(c); })) { hi = i; H = rows[i]; break; }
+    }
+    if (hi < 0) throw new Error("No Bidder or Key-values column found. Add the Bidder dimension (header bidding trafficking) or Key-values (line items).");
+    function col(tests) {
+      for (var t = 0; t < tests.length; t++) for (var j = 0; j < H.length; j++) if (tests[t](H[j])) return j;
+      return -1;
+    }
+    var cBid = col([function (h) { return /^bidder$/i.test(h.trim()); }, function (h) { return /^hb_bidder$/i.test(h.trim()); }, function (h) { return /key-?values?/i.test(h) && !/\bid\b/i.test(h); }]);
+    var cChan = col([function (h) { return /demand channel/i.test(h) && !/\bid\b/i.test(h); }]);
+    var byBidderDim = /^bidder$/i.test(H[cBid].trim());
+    var cDate = col([function (h) { return /^date$/i.test(h.trim()); }, function (h) { return /^date\b/i.test(h.trim()) && !/id/i.test(h); }]);
+    var cImp = col([function (h) { return /^total impressions$/i.test(h.trim()); }, function (h) { return /ad server impressions/i.test(h); }, function (h) { return /impressions/i.test(h) && !/%|rate/i.test(h); }]);
+    var cRev = col([function (h) { return /^total (cpm.*)?revenue/i.test(h.trim()) && !/without|ecpm|average/i.test(h); }, function (h) { return /ad server (cpm.*)?revenue/i.test(h) && !/without|ecpm|average/i.test(h); }, function (h) { return /revenue/i.test(h) && !/ecpm|average|%/i.test(h); }]);
+    var cClk = col([function (h) { return /^total clicks$/i.test(h.trim()); }, function (h) { return /ad server clicks/i.test(h); }, function (h) { return /^clicks$/i.test(h.trim()); }]);
+    var cUnit = col([function (h) { return /ad unit/i.test(h) && !/\bid\b/i.test(h); }]);
+    if (cImp < 0 || cRev < 0) throw new Error("Need the metrics 'Ad server impressions' and 'Ad server CPM and CPC revenue'.");
+    var cur = /\$|usd/i.test(H[cRev]) ? "USD" : /₹|inr/i.test(H[cRev]) ? "INR" : null;
+
+    var out = [], hasProfile = false;
+    rows.slice(hi + 1).forEach(function (r) {
+      var kv = String(r[cBid] || "").trim();
+      if (cChan >= 0 && !/header bidding/i.test(String(r[cChan] || ""))) return;
+      var bidder = byBidderDim ? bidderCode(kv) : /^hb_bidder\s*=\s*(.+)$/i.test(kv) ? kv.replace(/^hb_bidder\s*=\s*/i, "") : (/key-?values?/i.test(H[cBid]) ? null : kv);
+      if (!bidder || /^(total|-|\(not set\)|n\/a)$/i.test(bidder)) return;
+      var date = cDate >= 0 ? normDate(r[cDate]) : "all";
+      if (!date) return;
+      var profile = "";
+      if (cUnit >= 0) {
+        var u = String(r[cUnit] || "");
+        profile = /MC_ENG_PWA/i.test(u) ? "wap" : /MC_ENG_DESKTOP/i.test(u) ? "desktop" : "other";
+        hasProfile = true;
+      }
+      out.push({ date: date, profile: profile, bidder: bidder.toLowerCase(), imp: numOf(r[cImp]), rev: numOf(r[cRev]), clicks: cClk >= 0 ? numOf(r[cClk]) : 0 });
+    });
+    if (!out.length) throw new Error("No header bidding rows in this report. Use the Bidder dimension (filter Demand channel = Header bidding), or Key-values filtered to the MCHB order.");
+    return { name: name, rows: out, hasProfile: hasProfile, hasClicks: cClk >= 0, cur: cur };
+  }
+
+  function loadFile(file) {
+    var fr = new FileReader();
+    fr.onload = function () {
+      try {
+        report = readReport(fr.result, file.name);
+        if (report.cur) { S.cur = report.cur; set("cur", S.cur); }
+        set("report", JSON.stringify(report));
+        msg("Loaded " + report.rows.length + " rows from " + file.name, "ok");
+        render();
+      } catch (e) { msg(e.message, "err"); }
+    };
+    fr.readAsText(file);
+  }
+  var drop = $("#drop");
+  drop.onclick = function (e) { if (e.target.tagName !== "INPUT") $("#file").click(); };
+  $("#file").onchange = function () { if (this.files[0]) loadFile(this.files[0]); this.value = ""; };
+  drop.ondragover = function (e) { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = function () { drop.classList.remove("over"); };
+  drop.ondrop = function (e) { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); };
+
+  $$("#prof button").forEach(function (b) {
+    b.onclick = function () { $$("#prof button").forEach(function (x) { x.classList.toggle("on", x === b); }); state.profile = b.dataset.p; render(); };
+  });
+  $("#fx").value = S.fx;
+  $("#fx").onchange = function () { S.fx = Number(this.value) || 0; set("fx", S.fx); render(); };
+  $("#cur").value = S.cur;
+  $("#cur").onchange = function () { S.cur = this.value; set("cur", S.cur); render(); };
+
+  function demoReport() {
+    var rows = [], seed = 11, t = new Date(Date.now() + 19800000);
+    function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    var base = { pubmatic: [520000, 48], rubicon: [300000, 58], ix: [130000, 66], openx: [70000, 41] };
+    for (var d = 13; d >= 0; d--) {
+      var day = new Date(t.getTime() - d * 86400000).toISOString().slice(0, 10);
+      [["desktop", 0.35, 1.25], ["wap", 0.65, 0.8]].forEach(function (p) {
+        Object.keys(base).forEach(function (b) {
+          var imp = Math.round(base[b][0] * p[1] * (0.85 + rnd() * 0.3));
+          rows.push({ date: day, profile: p[0], bidder: b, imp: imp, rev: imp / 1000 * base[b][1] * p[2] * (0.9 + rnd() * 0.2), clicks: Math.round(imp * 0.0012) });
+        });
+      });
+    }
+    return { name: "demo report", rows: rows, hasProfile: true, hasClicks: true, cur: "INR" };
+  }
+
+  function render() {
+    if (DEMO && !report) report = demoReport();
+    $("#reportInfo").innerHTML = report ? "Showing: <b>" + esc(report.name) + "</b>" : "";
+    $("#statsBody").hidden = !report;
+    if (!report) return;
+    $("#prof").style.display = report.hasProfile ? "" : "none";
+    var rows = report.rows.filter(function (r) { return !state.profile || r.profile === state.profile; });
+    var days = Array.from(new Set(rows.map(function (r) { return r.date; }))).sort();
+    $("#rangeLabel").textContent = days.length ? (days[0] === "all" ? "whole report period" : days[0] + " → " + days[days.length - 1]) : "";
+
+    var fx = S.fx || 0;
+    function toInr(x) { return S.cur === "USD" ? x * fx : x; }
+    function toUsd(x) { return S.cur === "USD" ? x : (fx ? x / fx : 0); }
+
+    var partners = Array.from(new Set(rows.map(function (r) { return r.bidder; })));
+    partners.sort(function (a, b) {
+      var ia = PARTNER_ORDER.indexOf(a), ib = PARTNER_ORDER.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    var T = { imp: 0, rev: 0, clicks: 0 };
+    var data = partners.map(function (b) {
+      var s = { b: b, imp: 0, rev: 0, clicks: 0 };
+      rows.forEach(function (r) { if (r.bidder === b) { s.imp += r.imp; s.rev += r.rev; s.clicks += r.clicks; } });
+      T.imp += s.imp; T.rev += s.rev; T.clicks += s.clicks;
+      return s;
+    });
+
+    var nDays = days[0] === "all" ? 0 : days.length;
+    $("#tiles").innerHTML = [
+      ["HB impressions", short(T.imp), nDays ? short(T.imp / nDays) + " / day" : ""],
+      ["Revenue (₹)", inr(toInr(T.rev)), nDays ? inr(toInr(T.rev) / nDays) + " / day" : ""],
+      ["Revenue ($)", fx || S.cur === "USD" ? usd(toUsd(T.rev)) : "–", S.cur === "USD" ? "as reported" : "at ₹" + fx + "/$"],
+      ["eCPM", T.imp ? inr(toInr(T.rev) / T.imp * 1000) : "–", T.imp && (fx || S.cur === "USD") ? usd(toUsd(T.rev) / T.imp * 1000) : ""],
+      ["Partners delivering", String(data.filter(function (d) { return d.imp > 0; }).length), ""]
+    ].map(function (t) { return '<div class="tile"><div class="k">' + t[0] + '</div><div class="v">' + t[1] + '</div><div class="s">' + t[2] + "</div></div>"; }).join("");
+
+    var cols = [
+      ["Partner", "b", function (s) { return '<span class="sw" style="background:' + colorOf(s.b) + '"></span>' + esc(label(s.b)); }],
+      ["Impressions", "imp", function (s) { return nf0.format(s.imp); }],
+      ["Imp. share", "imp", function (s) { return pct(s.imp, T.imp); }],
+      ["eCPM ₹", "_e", function (s) { return s.imp ? inr(toInr(s.rev) / s.imp * 1000) : "–"; }, function (s) { return s.imp ? s.rev / s.imp : 0; }],
+      ["eCPM $", "_e", function (s) { return s.imp && (fx || S.cur === "USD") ? usd(toUsd(s.rev) / s.imp * 1000) : "–"; }],
+      ["Revenue ₹", "rev", function (s) { return inr(toInr(s.rev)); }],
+      ["Revenue $", "rev", function (s) { return fx || S.cur === "USD" ? usd(toUsd(s.rev)) : "–"; }],
+      ["Rev. share", "rev", function (s) { return pct(s.rev, T.rev); }]
+    ];
+    if (report.hasClicks) {
+      cols.push(["Clicks", "clicks", function (s) { return nf0.format(s.clicks); }]);
+      cols.push(["CTR", "_c", function (s) { return s.imp ? (s.clicks / s.imp * 100).toFixed(2) + "%" : "–"; }, function (s) { return s.imp ? s.clicks / s.imp : 0; }]);
+    }
+    var sc = cols.filter(function (c) { return c[1] === state.sort; })[0] || cols[5];
+    var keyFn = sc[3] || function (s) { return s[sc[1]]; };
+    data.sort(function (a, b) { var x = keyFn(a), y = keyFn(b); return (typeof x === "string" ? x.localeCompare(y) : x - y) * state.dir; });
+    T.b = "Total";
+    var html = "<thead><tr>" + cols.map(function (c) {
+      return '<th data-k="' + c[1] + '">' + c[0] + (c === sc ? (state.dir < 0 ? " ↓" : " ↑") : "") + "</th>";
+    }).join("") + "</tr></thead><tbody>" +
+      data.map(function (s) { return "<tr>" + cols.map(function (c) { return "<td>" + c[2](s) + "</td>"; }).join("") + "</tr>"; }).join("") +
+      "</tbody><tfoot><tr>" + cols.map(function (c, i) { return "<td>" + (i === 0 ? "Total" : c[2](T)) + "</td>"; }).join("") + "</tr></tfoot>";
+    $("#ptable").innerHTML = html;
+    $$("#ptable th").forEach(function (th) {
+      th.onclick = function () {
+        var k = th.dataset.k;
+        if (state.sort === k) state.dir = -state.dir; else { state.sort = k; state.dir = k === "b" ? 1 : -1; }
+        render();
+      };
+    });
+
+    var chartsOn = nDays > 1;
+    $(".grid2").style.display = chartsOn ? "" : "none";
+    if (!chartsOn) return;
+    function series(metric, conv) {
+      return partners.map(function (b) {
+        return { b: b, v: days.map(function (d) {
+          var x = 0; rows.forEach(function (r) { if (r.bidder === b && r.date === d) x += r[metric]; });
+          return conv ? conv(x) : x;
+        }) };
+      });
+    }
+    stacked("#c1", "#lg1", days, series("rev", toInr), inr);
+    stacked("#c2", "#lg2", days, series("imp"), function (x) { return nf0.format(x); });
+  }
+
+  /* ---------- stacked bar chart (SVG) ---------- */
+  function niceMax(m) {
+    if (m <= 0) return 1;
+    var p = Math.pow(10, Math.floor(Math.log10(m))), f = m / p;
+    var steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+    for (var i = 0; i < steps.length; i++) if (f <= steps[i]) return steps[i] * p;
+    return 10 * p;
+  }
+  function stacked(sel, lgSel, days, ser, fmt) {
+    var el = $(sel), W = el.clientWidth || 560, H = 260, L = 64, R = 8, Tp = 10, B = 28;
+    $(lgSel).innerHTML = ser.length > 1 ? ser.map(function (s) {
+      return '<span><span class="sw" style="background:' + colorOf(s.b) + '"></span>' + label(s.b) + "</span>";
+    }).join("") : "";
+    if (!ser.length) { el.innerHTML = '<p class="muted">No data.</p>'; return; }
+    var totals = days.map(function (_, i) { return ser.reduce(function (a, s) { return a + s.v[i]; }, 0); });
+    var max = niceMax(Math.max.apply(null, totals)), pw = W - L - R, ph = H - Tp - B;
+    var bw = Math.max(2, Math.min(48, pw / days.length * 0.62)), step = pw / days.length;
+    var y = function (v) { return Tp + ph - v / max * ph; };
+    var s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img">';
+    for (var g = 0; g <= 4; g++) {
+      var gv = max * g / 4, gy = y(gv);
+      s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + gy + '" y2="' + gy + '" stroke="var(--grid)"/>';
+      s += '<text x="' + (L - 8) + '" y="' + (gy + 4) + '" text-anchor="end" font-size="11" fill="var(--text-secondary)">' + fmt(gv).replace(/\.00$/, "") + "</text>";
+    }
+    var every = Math.ceil(days.length / Math.floor(pw / 64));
+    days.forEach(function (d, i) {
+      var cx = L + step * i + step / 2, acc = 0;
+      ser.forEach(function (sr, si) {
+        var v = sr.v[i]; if (v <= 0) return;
+        var y0 = y(acc), y1 = y(acc + v), h = Math.max(0, y0 - y1 - (acc > 0 ? 2 : 0));
+        var top = si === ser.length - 1 || ser.slice(si + 1).every(function (z) { return z.v[i] <= 0; });
+        var x = cx - bw / 2, r = top ? Math.min(4, bw / 2, h) : 0;
+        if (r > 0) s += '<path d="M' + x + "," + (y1 + h) + "V" + (y1 + r) + "Q" + x + "," + y1 + " " + (x + r) + "," + y1 + "H" + (x + bw - r) + "Q" + (x + bw) + "," + y1 + " " + (x + bw) + "," + (y1 + r) + "V" + (y1 + h) + 'Z" fill="' + colorOf(sr.b) + '"/>';
+        else s += '<rect x="' + x + '" y="' + y1 + '" width="' + bw + '" height="' + h + '" fill="' + colorOf(sr.b) + '"/>';
+        acc += v;
+      });
+      if (i % every === 0) s += '<text x="' + cx + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="var(--text-secondary)">' + d.slice(5) + "</text>";
+      s += '<rect class="hit" data-i="' + i + '" x="' + (L + step * i) + '" y="' + Tp + '" width="' + step + '" height="' + ph + '" fill="transparent"/>';
+    });
+    s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(0) + '" y2="' + y(0) + '" stroke="var(--text-secondary)" stroke-opacity=".4"/></svg><div class="tip"></div>';
+    el.innerHTML = s;
+    var tip = el.querySelector(".tip");
+    $$(sel + " .hit").forEach(function (h) {
+      h.onmousemove = function (ev) {
+        var i = Number(h.dataset.i), rect = el.getBoundingClientRect();
+        tip.innerHTML = "<b>" + days[i] + "</b>" + ser.slice().reverse().map(function (sr) {
+          return '<div><span><span class="sw" style="background:' + colorOf(sr.b) + '"></span>' + label(sr.b) + "</span><span>" + fmt(sr.v[i]) + "</span></div>";
+        }).join("") + '<div style="border-top:1px solid var(--border);margin-top:4px;padding-top:4px"><span>Total</span><span>' + fmt(totals[i]) + "</span></div>";
+        tip.style.display = "block";
+        var x = ev.clientX - rect.left + 14;
+        if (x + 190 > rect.width) x = ev.clientX - rect.left - 200;
+        tip.style.left = x + "px"; tip.style.top = Math.max(0, ev.clientY - rect.top - 20) + "px";
+        h.setAttribute("fill", "rgba(127,127,127,.08)");
+      };
+      h.onmouseleave = function () { tip.style.display = "none"; h.setAttribute("fill", "transparent"); };
+    });
+  }
+
+  window.addEventListener("resize", function () { if (!$("#tab-stats").hidden) render(); });
+
+  /* ================= PARTNERS (GitHub) ================= */
+
+  function b64decode(s) {
+    var bin = atob(s.replace(/\s/g, "")), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function b64encode(text) {
+    var bytes = new TextEncoder().encode(text), bin = "";
+    for (var i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    return btoa(bin);
+  }
+  function gh(path, opts) {
+    opts = opts || {};
+    if (!S.tok || !S.repo) return Promise.reject(new Error("Add the GitHub repo and token in Settings."));
+    return fetch("https://api.github.com/repos/" + S.repo + path, {
+      method: opts.method || "GET", cache: "no-store",
+      headers: { Authorization: "Bearer " + S.tok, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+      body: opts.body
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok) throw new Error("GitHub " + r.status + ": " + (j.message || "") + (r.status === 401 ? " – check the token" : r.status === 404 ? " – check repo/branch and token access" : ""));
+        return j;
+      });
+    });
+  }
+  function fetchConfig() {
+    return gh("/contents/" + CONFIG_PATH + "?ref=" + encodeURIComponent(S.branch)).then(function (j) {
+      return { sha: j.sha, config: JSON.parse(b64decode(j.content)) };
+    });
+  }
+
+  var cur = null, pending = {};
+  function view(c) {
+    return {
+      version: c.version, timeout: c.timeout,
+      profiles: c.profiles.map(function (p) {
+        return { name: p.name, pathPrefix: p.pathPrefix, bidders: Object.keys(p.bidders).map(function (b) { return { code: b, enabled: p.bidders[b].enabled !== false }; }) };
+      })
+    };
+  }
+  function loadConfig(after) {
+    $("#actionsLink").href = "https://github.com/" + S.repo + "/actions";
+    if (DEMO) {
+      cur = { sha: "demo", config: null, v: { version: "1.0.3", timeout: 1200, profiles: [
+        { name: "desktop", pathPrefix: "/1039154/MC_ENG_DESKTOP/", bidders: [{ code: "pubmatic", enabled: true }, { code: "rubicon", enabled: true }, { code: "ix", enabled: true }, { code: "openx", enabled: false }] },
+        { name: "wap", pathPrefix: "/1039154/MC_ENG_PWA/", bidders: [{ code: "pubmatic", enabled: true }, { code: "rubicon", enabled: true }, { code: "ix", enabled: false }, { code: "openx", enabled: true }] }] } };
+      pending = {}; drawConfig(); return;
+    }
+    msg("Loading config from GitHub…", "info");
+    fetchConfig().then(function (c) { cur = { sha: c.sha, config: c.config, v: view(c.config) }; pending = {}; msg(""); drawConfig(); if (after) after(); })
+      .catch(function (e) { msg(e.message, "err"); });
+  }
+  function drawConfig() {
+    var v = cur.v, bidders = [];
+    v.profiles.forEach(function (p) { p.bidders.forEach(function (b) { if (bidders.indexOf(b.code) === -1) bidders.push(b.code); }); });
+    var html = "<thead><tr><th>Partner</th>" + v.profiles.map(function (p) {
+      return '<th style="text-align:center">' + esc(p.name) + '<br><span class="muted" style="font-size:11px">' + esc(p.pathPrefix) + "</span></th>";
+    }).join("") + "</tr></thead><tbody>";
+    bidders.forEach(function (code) {
+      var changed = v.profiles.some(function (p) { return pending[p.name] && code in pending[p.name]; });
+      html += '<tr class="' + (changed ? "changed" : "") + '"><td><span class="sw" style="background:' + colorOf(code) + '"></span>' + esc(label(code)) + ' <span class="muted">' + esc(code) + "</span></td>";
+      v.profiles.forEach(function (p) {
+        var b = p.bidders.filter(function (x) { return x.code === code; })[0];
+        if (!b) { html += '<td style="text-align:center" class="muted">–</td>'; return; }
+        var on = pending[p.name] && code in pending[p.name] ? pending[p.name][code] : b.enabled;
+        html += '<td style="text-align:center"><label class="switch"><input type="checkbox" data-p="' + esc(p.name) + '" data-b="' + esc(code) + '"' + (on ? " checked" : "") + "><span></span></label></td>";
+      });
+      html += "</tr>";
+    });
+    $("#btable").innerHTML = html + "</tbody>";
+    $$("#btable input").forEach(function (i) {
+      i.onchange = function () {
+        var p = i.dataset.p, b = i.dataset.b;
+        var orig = v.profiles.filter(function (x) { return x.name === p; })[0].bidders.filter(function (x) { return x.code === b; })[0].enabled;
+        pending[p] = pending[p] || {};
+        if (i.checked === orig) delete pending[p][b]; else pending[p][b] = i.checked;
+        drawConfig();
+      };
+    });
+    if (document.activeElement !== $("#timeout")) $("#timeout").value = pending.__timeout || v.timeout;
+    var dirty = Object.keys(pending).some(function (k) { return k === "__timeout" || Object.keys(pending[k]).length; });
+    $("#save").disabled = $("#discard").disabled = !dirty;
+    $("#ver").textContent = "Live config v" + v.version;
+  }
+  $("#timeout").onchange = function () {
+    var t = Math.round(Number(this.value));
+    if (t >= 300 && t <= 3000 && t !== cur.v.timeout) pending.__timeout = t; else { delete pending.__timeout; this.value = cur.v.timeout; }
+    drawConfig();
+  };
+  $("#discard").onclick = function () { pending = {}; drawConfig(); };
+
+  function bump(ver) { var p = String(ver || "1.0.0").split(".").map(Number); p[2] = (p[2] || 0) + 1; return p.join("."); }
+
+  $("#save").onclick = function () {
+    var lines = [], log = [];
+    Object.keys(pending).forEach(function (p) {
+      if (p === "__timeout") return;
+      Object.keys(pending[p]).forEach(function (b) {
+        lines.push((pending[p][b] ? "Turn ON " : "Turn OFF ") + label(b) + " on " + p);
+        log.push((pending[p][b] ? "enable " : "disable ") + b + " (" + p + ")");
+      });
+    });
+    if (pending.__timeout) { lines.push("Timeout → " + pending.__timeout + " ms"); log.push("timeout " + cur.v.timeout + " -> " + pending.__timeout); }
+    if (!confirm("Publish to the live site?\n\n" + lines.join("\n"))) return;
+    if (DEMO) { msg("Demo mode – nothing was published.", "info"); return; }
+    $("#save").disabled = true;
+    fetchConfig().then(function (fresh) {
+      if (fresh.sha !== cur.sha) throw new Error("config.json changed on GitHub since you opened this page – reload the Partners tab and redo your changes.");
+      var c = fresh.config;
+      Object.keys(pending).forEach(function (p) {
+        if (p === "__timeout") return;
+        var prof = c.profiles.filter(function (x) { return x.name === p; })[0];
+        Object.keys(pending[p]).forEach(function (b) { if (prof && prof.bidders[b]) prof.bidders[b].enabled = pending[p][b]; });
+      });
+      if (pending.__timeout) { c.timeout = pending.__timeout; c.failsafeTimeout = Math.max(c.failsafeTimeout || 0, c.timeout + 1000); }
+      c.version = bump(c.version);
+      var message = "panel: " + log.join(", ") + " -> v" + c.version + (S.user ? " (" + S.user + ")" : "");
+      return gh("/contents/" + CONFIG_PATH, {
+        method: "PUT",
+        body: JSON.stringify({ message: message, content: b64encode(JSON.stringify(c, null, 2) + "\n"), sha: fresh.sha, branch: S.branch })
+      }).then(function () { return message; });
+    }).then(function (message) {
+      loadConfig(function () { msg("Committed: " + message + ". Live in ~3–5 min once the build finishes.", "ok"); });
+    }).catch(function (e) { msg(e.message, "err"); $("#save").disabled = false; });
+  };
+
+  /* ---------- settings ---------- */
+  $("#sRepo").value = S.repo; $("#sBranch").value = S.branch; $("#sTok").value = S.tok; $("#sUser").value = S.user;
+  $("#sSave").onclick = function () {
+    S.repo = $("#sRepo").value.trim() || "kashif-a-khan/mc-hb"; S.branch = $("#sBranch").value.trim() || "main";
+    S.tok = $("#sTok").value.trim(); S.user = $("#sUser").value.trim();
+    set("repo", S.repo); set("branch", S.branch); set("tok", S.tok); set("user", S.user);
+    msg("Saved.", "ok");
+  };
+
+  $("#demoBadge").hidden = !DEMO;
+  render();
+})();
+</script>
+</body>
+</html>

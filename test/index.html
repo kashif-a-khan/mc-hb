@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCHB test page</title>
+<!-- 1. MCHB first (before any GPT setup) -->
+<script async src="../dist/mchb.js"></script>
+<!-- 2. GPT -->
+<script async src="https://securepubads.g.doubleclick.net/tag/js/gpt.js"></script>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 20px; color: #222; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  .slot { border: 1px dashed #bbb; margin: 8px 0; }
+  .card { border: 1px solid #ddd; border-radius: 6px; padding: 12px; margin: 8px 0; min-width: 320px; }
+  code, pre { font: 12px ui-monospace, monospace; }
+  pre { background: #f6f6f6; padding: 8px; overflow: auto; max-height: 260px; }
+  button { margin-right: 6px; }
+  .hint { color: #666; }
+</style>
+</head>
+<body>
+<h2>MCHB test page</h2>
+<p class="hint">
+  Add <code>?mchb_debug=1</code> for console logs, <code>&amp;mchb_mock=1</code> for mock $1.50 bids from every enabled bidder,
+  <code>&amp;base=/1039154/MC_ENG_PWA/</code> to test the WAP profile. Slots use <code>base + unit</code>
+  (default unit <code>mchb_test</code> – set <code>&amp;unit=</code> to a real child unit to get GAM delivery).
+</p>
+
+<div class="row">
+  <div>
+    <div class="card"><b>728x90</b><div id="hb-728" class="slot" style="width:728px;min-height:90px"></div>
+      <button data-render="hb-728">Render winning bid without GAM</button><div id="pb-hb-728"></div></div>
+    <div class="card"><b>300x250</b><div id="hb-300" class="slot" style="width:300px;min-height:250px"></div>
+      <button data-render="hb-300">Render winning bid without GAM</button><div id="pb-hb-300"></div></div>
+    <div class="card"><b>320x50</b><div id="hb-320" class="slot" style="width:320px;min-height:50px"></div>
+      <button data-render="hb-320">Render winning bid without GAM</button><div id="pb-hb-320"></div></div>
+  </div>
+  <div class="card" style="flex:1">
+    <button id="refresh">Refresh all (new auction)</button>
+    <h4>Slot targeting</h4><pre id="targeting">waiting…</pre>
+    <h4>Auctions</h4><pre id="auctions">waiting…</pre>
+    <h4>Bid responses</h4><pre id="bids">waiting…</pre>
+  </div>
+</div>
+
+<script>
+  var q = new URLSearchParams(location.search);
+  var base = q.get("base") || "/1039154/MC_ENG_DESKTOP/";
+  var unit = q.get("unit") || "mchb_test";
+  var path = base + unit;
+
+  window.googletag = window.googletag || { cmd: [] };
+  googletag.cmd.push(function () {
+    googletag.defineSlot(path, [[728, 90], [970, 90]], "hb-728").addService(googletag.pubads());
+    googletag.defineSlot(path, [300, 250], "hb-300").addService(googletag.pubads());
+    googletag.defineSlot(path, [320, 50], "hb-320").addService(googletag.pubads());
+    googletag.pubads().enableSingleRequest();
+    googletag.enableServices();
+    googletag.display("hb-728");
+    googletag.display("hb-300");
+    googletag.display("hb-320");
+  });
+
+  function pb() { return window[(window.MCHB_CONFIG || {}).prebidGlobal || "mcpbjs"]; }
+
+  function show() {
+    var t = {};
+    if (window.googletag && googletag.pubads) {
+      googletag.pubads().getSlots().forEach(function (s) {
+        var o = {};
+        s.getTargetingKeys().filter(function (k) { return k.indexOf("hb_") === 0; })
+          .forEach(function (k) { o[k] = s.getTargeting(k).join(","); });
+        t[s.getSlotElementId() + "  " + s.getAdUnitPath()] = o;
+      });
+    }
+    document.getElementById("targeting").textContent = JSON.stringify(t, null, 2);
+    document.getElementById("auctions").textContent =
+      JSON.stringify((window.MCHB && MCHB.auctions) || [], null, 2);
+    var p = pb(), b = {};
+    if (p && p.getBidResponses) {
+      var r = p.getBidResponses();
+      Object.keys(r).forEach(function (code) {
+        b[code] = r[code].bids.map(function (x) {
+          return x.bidderCode + " " + x.width + "x" + x.height + " $" + x.cpm + " pb=" + x.pbCg + "/" + (x.adserverTargeting || {}).hb_pb;
+        });
+      });
+    }
+    document.getElementById("bids").textContent = JSON.stringify(b, null, 2);
+  }
+  setInterval(show, 1000);
+
+  document.getElementById("refresh").onclick = function () {
+    googletag.cmd.push(function () { googletag.pubads().refresh(); });
+  };
+
+  document.addEventListener("click", function (e) {
+    var id = e.target.getAttribute("data-render");
+    if (!id) return;
+    var slot = googletag.pubads().getSlots().filter(function (s) { return s.getSlotElementId() === id; })[0];
+    var adId = slot && slot.getTargeting("hb_adid")[0];
+    var box = document.getElementById("pb-" + id);
+    if (!adId) { box.textContent = "no winning bid for this slot"; return; }
+    var size = (slot.getTargeting("hb_size")[0] || "300x250").split("x");
+    var f = document.createElement("iframe");
+    f.width = size[0]; f.height = size[1]; f.frameBorder = "0"; f.scrolling = "no";
+    box.innerHTML = ""; box.appendChild(f);
+    pb().renderAd(f.contentWindow.document, adId);
+  });
+</script>
+</body>
+</html>
