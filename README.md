@@ -96,6 +96,8 @@ The wrapper:
 
 If Prebid or A9 hangs, GAM is still called after `failsafeTimeout` (2 s).
 
+**Failure principle:** if Prebid fails, A9 and GAM still deliver. If A9 fails, Prebid and GAM still deliver. If both fail, GAM still delivers. See `TEST_REPORT.md` for the tested failure paths.
+
 Other behaviour:
 - **One GAM request per batch:** all slots in a batch go to GAM together, including those without header bidding, so roadblocks and companion ads keep working.
 - **No overlapping auctions:** a slot that is already in a running auction is skipped. The running auction refreshes it.
@@ -179,3 +181,10 @@ The SSP reports remain the billing source.
 GAM only sees winning bids, so bids, bid rate and timeouts aren't in the panel. To spot-check them, open the site with `?mchb_debug=1` and look at the console, or run `mcpbjs.getBidResponses()`.
 
 Demo: `panel/index.html?demo=1`.
+
+## 7. Rollback
+
+1. **A9 only, no page change.** In the panel, use **Partners → All partners off (A9 only) → Save & publish**. This is live in about 3–5 minutes. MCHB keeps controlling GPT and waits for A9 before calling GAM, so A9 keeps working exactly as now. To undo, switch the partners back on.
+2. **Earlier MCHB build.** Point the page script at a tagged build, e.g. `.../mc-hb@v1.0.0/dist/mchb.js`, instead of `@main`.
+3. **For one page view:** add `?mchb_off=1` (debugging only). MCHB then leaves GPT alone, so ads load without waiting for A9.
+4. **Removing MCHB from the page.** The A9 code relies on MCHB to hold the first ad request and refresh after A9. Without MCHB, A9 bids arrive after the ads have already loaded. Only remove the script if the page goes back to its own A9 refresh code. The `if (window.OWT)` guard and the `loadGpt` failsafe in PAGE_CHANGES.md keep the page from breaking.

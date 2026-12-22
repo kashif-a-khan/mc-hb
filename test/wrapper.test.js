@@ -16,18 +16,25 @@ cfg.profiles.forEach(p => {
 cfg.profiles[0].bidders.ix.byAdUnit["/1039154/MC_ENG_Desktop/home/atf@728x90"] = { siteId: "TEST728" };
 const src = fs.readFileSync(path.join(root, "src/wrapper.js"), "utf8");
 
-function makeEnv({ prebidHangs = false, gptLater = false, onLoad = null, search = "", hostname = "www.moneycontrol.com", debugCalls = null } = {}) {
+function makeEnv({ prebidHangs = false, prebidLate = false, removeThrows = false, gptLater = false, gptNever = false, onLoad = null, search = "", hostname = "www.moneycontrol.com", cfgPatch = null } = {}) {
   const beacons = [];
   let mockSet = false;
   const handlers = {};
   const gamCalls = [];
   const requests = [];
   const targeting = {};
+  const setTargetingCalls = [];
   function Size(w, h) { return { getWidth: () => w, getHeight: () => h }; }
-  function Slot(p, id, sizes) {
+  function Slot(p, id, sizes, viewportSizes) {
+    const t = {};
     return {
       getAdUnitPath: () => p, getSlotElementId: () => id,
-      getSizes: () => sizes.map(s => (s === "fluid" ? "fluid" : Size(s[0], s[1]))),
+      getSizes: (vw, vh) => (vw !== undefined && viewportSizes ? viewportSizes : sizes).map(s => (s === "fluid" ? "fluid" : Size(s[0], s[1]))),
+      setTargeting(k, v) { t[k] = [].concat(v); return this; },
+      getTargeting: k => t[k] || [],
+      getTargetingKeys: () => Object.keys(t),
+      clearTargeting(k) { delete t[k]; return this; },
+      _t: t,
     };
   }
   const slots = [
@@ -55,15 +62,19 @@ function makeEnv({ prebidHangs = false, gptLater = false, onLoad = null, search 
   const pbjs = {
     que: [],
     setConfig(c) { if (c && c.debugging) mockSet = true; }, bidderSettings: {},
-    removeAdUnit() {},
+    removeAdUnit() { if (removeThrows) throw new Error("boom"); },
     requestBids(o) {
       requests.push(o.adUnits);
       if (!prebidHangs) setTimeout(o.bidsBackHandler, 20);
     },
-    setTargetingForGPTAsync(codes) { codes.forEach(c => (targeting[c] = true)); },
+    setTargetingForGPTAsync(codes) {
+      setTargetingCalls.push(codes.slice());
+      codes.forEach(c => { targeting[c] = true; slots.filter(x => x.getSlotElementId() === c).forEach(x => x.setTargeting("hb_pb", "1.00")); });
+    },
     onEvent(name, fn) { handlers[name] = fn; },
   };
   const c2 = JSON.parse(JSON.stringify(cfg));
+  if (cfgPatch) Object.assign(c2, cfgPatch);
   const win = {
     addEventListener() {},
     MCHB_CONFIG: c2, googletag, mcpbjs: pbjs, innerWidth: 1280, innerHeight: 800,
@@ -73,10 +84,11 @@ function makeEnv({ prebidHangs = false, gptLater = false, onLoad = null, search 
   vm.runInNewContext(src, { window: win, setTimeout, clearTimeout, setInterval: () => 0, console, Date, Math,
     navigator, Blob, document: { visibilityState: "visible" } });
   if (gptLater) { const q = googletag.cmd; googletag.cmd = { push: f => f() }; q.forEach(f => f()); }
-  else googletag.pubadsReady = true; // page called enableServices()
+  else if (!gptNever) googletag.pubadsReady = true; // page called enableServices()
   // simulate Prebid loading: drain que, then make push synchronous
-  pbjs.que.forEach(f => f()); pbjs.que.push = f => f();
-  return { get mockSet() { return mockSet; }, order, win, slots, gamCalls, requests, targeting, pubads, googletag, isDisabled: () => initialDisabled };
+  const drainPrebid = () => { const q = pbjs.que; pbjs.que = { push: f => f() }; q.forEach(f => f()); };
+  if (!prebidLate) drainPrebid();
+  return { Slot, drainPrebid, setTargetingCalls, get mockSet() { return mockSet; }, order, win, slots, gamCalls, requests, targeting, pubads, googletag, isDisabled: () => initialDisabled };
 }
 
 const J = x => JSON.parse(JSON.stringify(x));
@@ -226,6 +238,127 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     assert.strictEqual(live.mockSet, false, "mock refused on production host");
     assert.strictEqual(qa.mockSet, true, "mock allowed on localhost");
     console.log("ok 9 mock restricted to QA hosts");
+  }
+  // ---------- round 2: failure isolation ----------
+
+  // 10. R2-01: one slot's ad unit fails to build -> others still auctioned, failing slot still reaches GAM
+  {
+    const e = makeEnv();
+    e.slots[1].getAdUnitPath = () => { throw new Error("bad slot"); };
+    ["d1", "d2", "m1"].forEach(s => e.googletag.display(s));
+    await wait(80);
+    assert.deepStrictEqual(J(e.requests[0].map(u => u.code).sort()), ["d1", "m1"]);
+    assert.deepStrictEqual(J(e.gamCalls), [["d1", "d2", "m1"]], "broken slot still delivered by GAM");
+    console.log("ok 10 R2-01 slot build failure isolated");
+  }
+
+  // 11. R2-02: Prebid loads after the failsafe -> GAM already called, no obsolete auction starts
+  {
+    const e = makeEnv({ prebidLate: true });
+    e.googletag.display("d1");
+    await wait(cfg.failsafeTimeout + 100);
+    assert.deepStrictEqual(J(e.gamCalls), [["d1"]], "failsafe delivered");
+    e.drainPrebid();
+    assert.strictEqual(e.requests.length, 0, "no requestBids after the auction ended");
+    console.log("ok 11 R2-02 late Prebid does not start an obsolete auction");
+  }
+
+  // 12. R2-03: Prebid did not complete -> no targeting from it; old hb_* cleared, A9/page keys kept
+  {
+    const e = makeEnv({ prebidHangs: true });
+    const d1 = e.slots[0];
+    d1.setTargeting("hb_pb", "5.00").setTargeting("hb_adid", "old").setTargeting("amznbid", "x").setTargeting("section", "home");
+    e.googletag.display("d1");
+    await wait(cfg.failsafeTimeout + 100);
+    assert.strictEqual(e.setTargetingCalls.length, 0, "setTargetingForGPTAsync not called on failsafe");
+    assert.deepStrictEqual(Object.keys(d1._t).sort(), ["amznbid", "section"], "stale hb_* removed, others kept");
+    // and on normal completion targeting IS set
+    const e2 = makeEnv();
+    e2.googletag.display("d1");
+    await wait(80);
+    assert.deepStrictEqual(J(e2.setTargetingCalls), [["d1"]]);
+    console.log("ok 12 R2-03 targeting only from a completed Prebid auction");
+  }
+
+  // 13. R2-04: size mapping returns [] at this viewport -> slot is not offered to HB (no fallback)
+  {
+    const e = makeEnv();
+    e.slots.push(e.Slot("/1039154/MC_ENG_DESKTOP/home/mob_only", "d9", [[320, 50]], []));
+    e.googletag.display("d9");
+    await wait(60);
+    assert.strictEqual(e.requests.length, 0, "no auction for a slot switched off by size mapping");
+    assert.deepStrictEqual(J(e.gamCalls), [["d9"]], "still handed to GAM (GPT applies its own mapping)");
+    console.log("ok 13 R2-04 empty size mapping respected");
+  }
+
+  // 14. R2-05: Prebid throws while A9 is pending -> keep waiting for A9, then deliver
+  {
+    const e = makeEnv({ removeThrows: true });
+    const id = e.win.OWT.registerExternalBidders(["d1"]);
+    e.googletag.display("d1");
+    await wait(80);
+    assert.deepStrictEqual(J(e.gamCalls), [], "still waiting for A9 after Prebid error");
+    e.win.OWT.notifyExternalBiddingComplete(id);
+    assert.deepStrictEqual(J(e.gamCalls), [["d1"]]);
+    assert.strictEqual(e.setTargetingCalls.length, 0, "no Prebid targeting after Prebid error");
+    assert.strictEqual(e.win.MCHB.auctions[0].state, "done");
+    console.log("ok 14 R2-05 Prebid error keeps A9");
+  }
+
+  // 15. destroyed + recreated slot with the same id during an auction
+  {
+    const e = makeEnv();
+    const id = e.win.OWT.registerExternalBidders(["d1"]);   // hold the auction open
+    e.googletag.display("d1");
+    await wait(60);
+    const old = e.slots[0];
+    const fresh = e.Slot("/1039154/MC_ENG_DESKTOP/home/atf", "d1", [[728, 90]]);
+    e.slots[0] = fresh;                                     // page destroyed and redefined d1
+    e.googletag.display(fresh);
+    await wait(60);
+    assert.strictEqual(e.requests.length, 1, "no second auction for the same element id");
+    e.win.OWT.notifyExternalBiddingComplete(id);
+    assert.deepStrictEqual(J(e.gamCalls), [["d1"]], "one GAM call");
+    assert(fresh._t.hb_pb && !old._t.hb_pb, "targeting landed on the live slot");
+    assert.deepStrictEqual(J(e.win.MCHB.running()), [], "no lock left behind");
+    console.log("ok 15 same-id slot recreated mid-auction");
+  }
+
+  // 16. A9 group never notified expires on a timer and releases waiters; long page keeps no locks
+  {
+    const e = makeEnv({ cfgPatch: { externalExpiry: 150, failsafeTimeout: 5000 } });
+    e.win.OWT.registerExternalBidders(["m1"]);
+    e.googletag.display("m1");
+    await wait(250);
+    assert.deepStrictEqual(J(e.gamCalls), [["m1"]], "released by A9 expiry, before the failsafe");
+    for (let i = 0; i < 5; i++) { e.pubads.refresh([e.slots[2]]); await wait(60); }
+    assert.strictEqual(e.gamCalls.length, 6);
+    assert.deepStrictEqual(J(e.win.MCHB.running()), [], "no accumulated locks");
+    console.log("ok 16 A9 timed expiry + no lock build-up");
+  }
+
+  // 17. GPT never enables services -> queue dropped after the wait limit, no endless polling
+  {
+    const warn = console.warn; let warned = false; console.warn = () => { warned = true; };
+    const e = makeEnv({ gptNever: true, cfgPatch: { gptReadyMaxWait: 150 } });
+    e.googletag.display("d1");
+    await wait(300);
+    console.warn = warn;
+    assert(warned, "warned about GPT not ready");
+    e.googletag.pubadsReady = true;
+    await wait(100);
+    assert.strictEqual(e.gamCalls.length, 0, "dropped queue not replayed");
+    console.log("ok 17 bounded wait for GPT");
+  }
+  // 18. R2-01: unexpected error while setting up the auction -> group still delivered, exactly once
+  {
+    const e = makeEnv();
+    e.win.MCHB.auctions.push = () => { throw new Error("unexpected"); };
+    ["d1", "m1"].forEach(s => e.googletag.display(s));
+    await wait(cfg.failsafeTimeout + 100);
+    assert.deepStrictEqual(J(e.gamCalls), [["d1", "m1"]], "fallback GAM call, once");
+    assert.strictEqual(e.requests.length, 0);
+    console.log("ok 18 R2-01 setup error falls back to GAM exactly once");
   }
   console.log("all wrapper tests passed");
 })().catch(e => { console.error(e); process.exit(1); });

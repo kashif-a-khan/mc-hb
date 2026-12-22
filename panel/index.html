@@ -164,6 +164,7 @@
       <p style="margin:14px 0 0">
         <button class="btn" id="save" disabled>Save &amp; publish</button>
         <button class="btn ghost" id="discard" disabled>Discard</button>
+        <button class="btn ghost" id="allOff" title="Rollback: Prebid off everywhere, A9 + GAM keep working">All partners off (A9 only)</button>
         <span class="muted" id="ver" style="margin-left:10px"></span>
       </p>
     </div>
@@ -597,6 +598,16 @@
     drawConfig();
   };
   $("#discard").onclick = function () { pending = {}; drawConfig(); };
+  // Rollback without touching the page: every partner off -> MCHB only waits for A9, then calls GAM
+  $("#allOff").onclick = function () {
+    if (!cur) return;
+    pending = {};
+    cur.v.profiles.forEach(function (p) {
+      p.bidders.forEach(function (b) { if (b.enabled) { pending[p.name] = pending[p.name] || {}; pending[p.name][b.code] = false; } });
+    });
+    drawConfig();
+    msg("All partners marked off – review and click Save & publish to apply.", "info");
+  };
 
   function bump(ver) { var p = String(ver || "1.0.0").split(".").map(Number); p[2] = (p[2] || 0) + 1; return p.join("."); }
 

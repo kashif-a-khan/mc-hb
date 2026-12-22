@@ -106,3 +106,7 @@ The `if( window.OWT )` guard stops a console error if MCHB ever fails to load.
 - **Old OpenWrap line items:** OpenWrap's line items (targeting `pwtecp` / `pwtpb` / `pwtsid`) stop matching once OpenWrap is removed. Pause them after the switch.
 - **Header bidding trafficking:** OpenWrap is Prebid-based, so the *Bidders → Header bidding* tab may already list bidders from it. After the switch the bidders come from MCHB; check the same tab.
 - **SSP IDs:** done. `config/config.json` holds the IDs from OpenWrap profiles 8278 (v38) and 8300 (v28). If PubMatic changes the profiles later, re-run `tools/openwrap-convert.js`.
+
+## Rollback
+
+Use the panel's **All partners off (A9 only)** button. It needs no page change, and A9 keeps working because MCHB still waits for it before calling GAM. See README → Rollback for the other options and why removing the script on its own weakens A9.

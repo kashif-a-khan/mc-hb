@@ -17,11 +17,15 @@
    *   id = OWT.registerExternalBidders([elementId, ...]);
    *   ... apstag.setDisplayBids(); OWT.notifyExternalBiddingComplete(id);
    * An auction waits for registered external bidders on its slots (up to the failsafe). */
-  var ext = {}, extSeq = 0, EXT_TTL = 30000;
+  var ext = {}, extSeq = 0, EXT_TTL = (w.MCHB_CONFIG && w.MCHB_CONFIG.externalExpiry) || 30000;
   var OWT = w.OWT = w.OWT || {};
   OWT.registerExternalBidders = function (slotIds) {
     var id = "mchb_ext_" + (++extSeq);
     ext[id] = { slots: (slotIds || []).slice(), at: Date.now(), waiters: [] };
+    // never notified (page error, background tab): settle it ourselves so nothing waits on it forever
+    setTimeout(function () {
+      if (ext[id]) { log("external bidder group " + id + " expired without notify"); OWT.notifyExternalBiddingComplete(id); }
+    }, EXT_TTL);
     return id;
   };
   OWT.notifyExternalBiddingComplete = function (id) {
@@ -148,9 +152,12 @@
   }
 
   function slotSizes(slot) {
-    var raw = [];
-    try { raw = slot.getSizes(w.innerWidth, w.innerHeight) || []; } catch (e) {}
-    if (!raw.length) { try { raw = slot.getSizes() || []; } catch (e) {} }
+    // Viewport-aware sizes (size mapping). An EMPTY array is valid: the page has switched the
+    // slot off at this viewport, so don't fall back. Fall back only if the call fails.
+    var raw = null;
+    try { raw = slot.getSizes(w.innerWidth, w.innerHeight); } catch (e) { raw = null; }
+    if (!Array.isArray(raw)) { try { raw = slot.getSizes(); } catch (e) { raw = null; } }
+    if (!Array.isArray(raw)) raw = [];
     var out = [];
     raw.forEach(function (s) {
       if (s && typeof s.getWidth === "function") out.push([s.getWidth(), s.getHeight()]);
@@ -205,8 +212,11 @@
   var origRefresh = null;
   var pubads = null;
 
+  function liveSlots() { try { return pubads.getSlots() || []; } catch (e) { return []; } }
+  function slotId(s) { try { return s.getSlotElementId(); } catch (e) { return null; } }
+
   function callGam(slots, opts) {
-    var live = pubads.getSlots();
+    var live = liveSlots();
     slots = slots.filter(function (s) { return live.indexOf(s) !== -1; });   // skip slots destroyed meanwhile
     if (!slots.length) return;
     log("GAM refresh", slots.map(function (s) { return s.getSlotElementId(); }));
@@ -215,64 +225,102 @@
   }
 
   function pendingExtFor(ids) {
-    var now = Date.now();
     return Object.keys(ext).filter(function (k) {
-      if (now - ext[k].at > EXT_TTL) { delete ext[k]; return false; }   // never notified: forget it
       return ext[k].slots.some(function (id) { return ids.indexOf(id) !== -1; });
     }).map(function (k) { return ext[k]; });
   }
 
-  var inFlight = [];   // slots whose auction is running; the running auction will refresh them
-  function busy(s) { return inFlight.indexOf(s) !== -1; }
-
-  function runAuction(slots, opts) {
-    // drop slots already in an auction (overlapping display/refresh calls)
-    slots = slots.filter(function (s) {
-      if (busy(s)) { log("skip " + s.getSlotElementId() + ": auction already running"); return false; }
-      return true;
+  // Remove Prebid's own keys (hb_*) from slots; A9 (amzn*) and page targeting are untouched.
+  function clearHbTargeting(codes) {
+    liveSlots().forEach(function (s) {
+      if (codes.indexOf(slotId(s)) === -1) return;
+      try {
+        (s.getTargetingKeys() || []).forEach(function (k) { if (k.indexOf("hb_") === 0) s.clearTargeting(k); });
+      } catch (e) {}
     });
-    if (!slots.length) return;
+  }
 
-    var units = [];
-    slots.forEach(function (s) { var u = buildAdUnit(s); if (u) units.push(u); });
-    var ids = slots.map(function (s) { return s.getSlotElementId(); });
+  // Element ids with a running auction. A slot asked for again meanwhile (same object, or a
+  // destroyed+recreated slot with the same id) is not auctioned twice: it is added to the
+  // running auction's GAM call instead.
+  var running = {};
+  api.running = function () { return Object.keys(running); };
+
+  /* Principle: if Prebid fails, A9 + GAM still deliver; if A9 fails, Prebid + GAM still
+   * deliver; if both fail, GAM still delivers. ctx.stage tells flush() what already happened. */
+  function runAuction(slots, opts, ctx) {
+    var live = liveSlots();
+    var batch = [];
+    slots.forEach(function (s) {
+      if (live.indexOf(s) === -1) return;                     // destroyed before we started
+      var id = slotId(s);
+      var r = id && running[id];
+      if (r) {
+        if (r.slots.indexOf(s) === -1 && r.deferred.indexOf(s) === -1) r.deferred.push(s);
+        log("defer " + id + ": auction already running");
+        return;
+      }
+      batch.push(s);
+    });
+    if (!batch.length) { ctx.stage = "gam"; return; }
+
+    var units = [], ids = [];
+    batch.forEach(function (s) {
+      var id = slotId(s);
+      if (id) ids.push(id);
+      try { var u = buildAdUnit(s); if (u) units.push(u); }
+      catch (e) { log("ad unit build failed for " + id + " – sent to GAM without HB", e); }
+    });
     var pendingExt = pendingExtFor(ids);
 
-    // nothing to wait for -> straight to GAM
-    if (!units.length && !pendingExt.length) { callGam(slots, opts); return; }
+    if (!units.length && !pendingExt.length) { ctx.stage = "gam"; callGam(batch, opts); return; }
 
-    // otherwise all slots of the batch go to GAM together after the auction (keeps SRA / roadblocks intact)
     var codes = units.map(function (u) { return u.code; });
+    var auction = { slots: batch, deferred: [] };
     var rec = { at: Date.now(), codes: codes, slots: ids.length, profiles: units.map(function (u) { return u._profile; }), state: "running" };
     api.auctions.push(rec);
     if (api.auctions.length > 50) api.auctions.shift();
     log("auction start", codes, "batch", ids);
-    inFlight = inFlight.concat(slots);
 
-    var finished = false;
+    var finished = false, pbDone = false, settled = {}, waiting = 0;
     function finish(reason) {
       if (finished) return;
       finished = true;
       clearTimeout(failsafe);
-      pendingExt.forEach(function (e) { var i = e.waiters.indexOf(partDone); if (i !== -1) e.waiters.splice(i, 1); });
-      inFlight = inFlight.filter(function (s) { return slots.indexOf(s) === -1; });
+      pendingExt.forEach(function (e) { e.waiters = e.waiters.filter(function (f) { return f._auction !== auction; }); });
+      ids.forEach(function (id) { if (running[id] === auction) delete running[id]; });
       rec.state = reason;
       rec.ms = Date.now() - rec.at;
       try {
-        if (codes.length && typeof pb.setTargetingForGPTAsync === "function") pb.setTargetingForGPTAsync(codes);
-      } catch (e) { log("setTargeting failed", e); }
-      log("auction " + reason + " in " + rec.ms + "ms");
-      callGam(slots, opts);
+        if (codes.length) {
+          if (pbDone) pb.setTargetingForGPTAsync(codes);        // this auction completed: its bids
+          else clearHbTargeting(codes);                         // Prebid failed/late: no old hb_* keys
+        }
+      } catch (e) { log("targeting failed", e); }
+      log("auction " + reason + " in " + rec.ms + "ms" + (pbDone || !codes.length ? "" : " (no Prebid targeting)"));
+      callGam(batch.concat(auction.deferred), opts);
     }
-    var failsafe = setTimeout(function () { finish("failsafe"); }, CFG.failsafeTimeout || 2000);
+    function settle(part) {
+      if (finished || settled[part]) return;                 // idempotent per participant
+      settled[part] = true;
+      if (--waiting === 0) finish("done");
+    }
 
-    var waiting = (units.length ? 1 : 0) + pendingExt.length;
+    ids.forEach(function (id) { running[id] = auction; });
+    var failsafe = setTimeout(function () { finish("failsafe"); }, CFG.failsafeTimeout || 2000);
+    ctx.stage = "auction";   // from here on the failsafe guarantees the GAM call
+
+    waiting = (units.length ? 1 : 0) + pendingExt.length;
     if (pendingExt.length) log("waiting for " + pendingExt.length + " external bidder group(s)");
-    function partDone() { if (--waiting === 0) finish("done"); }
-    pendingExt.forEach(function (e) { e.waiters.push(partDone); });
+    pendingExt.forEach(function (e, i) {
+      var f = function () { settle("ext" + i); };
+      f._auction = auction;
+      e.waiters.push(f);
+    });
     if (!units.length) return;
 
     pb.que.push(function () {
+      if (finished) { log("Prebid ready after the auction ended – not starting an obsolete auction"); return; }
       try {
         pb.removeAdUnit(codes);
         var clean = units.map(function (u) {
@@ -281,11 +329,16 @@
         pb.requestBids({
           adUnits: clean,
           timeout: CFG.timeout || 1200,
-          bidsBackHandler: function () { partDone(); }
+          bidsBackHandler: function (bids, timedOut, auctionId) {
+            if (finished) return;                              // late: targeting would be stale
+            pbDone = true;
+            rec.auctionId = auctionId;
+            settle("pb");
+          }
         });
       } catch (e) {
-        log("requestBids failed", e);
-        finish("error");
+        log("requestBids failed – continuing with A9/GAM", e);
+        settle("pb");                                          // Prebid out; A9 still waited for
       }
     });
   }
@@ -301,9 +354,21 @@
     if (!timer) timer = setTimeout(flush, CFG.batchDelay || 30);
   }
 
+  var readyWaitStart = 0, READY_MAX = CFG.gptReadyMaxWait || 30000;
+
   function flush() {
     timer = null;
-    if (!gt.pubadsReady) { timer = setTimeout(flush, 50); return; }
+    if (!gt.pubadsReady) {
+      if (!readyWaitStart) readyWaitStart = Date.now();
+      if (Date.now() - readyWaitStart > READY_MAX) {
+        if (w.console) console.warn("[MCHB] GPT services not enabled after 30 s – dropping " + queue.length + " queued slot(s)");
+        queue = []; readyWaitStart = 0;
+        return;
+      }
+      timer = setTimeout(flush, 50);
+      return;
+    }
+    readyWaitStart = 0;
     var items = queue; queue = [];
     var groups = [];
     items.forEach(function (it) {
@@ -312,7 +377,16 @@
       if (!g) { g = { key: it.key, opts: it.opts, slots: [] }; groups.push(g); }
       if (g.slots.indexOf(it.slot) === -1) g.slots.push(it.slot);
     });
-    groups.forEach(function (g) { runAuction(g.slots, g.opts); });
+    groups.forEach(function (g) {
+      var ctx = { stage: "start" };
+      try {
+        runAuction(g.slots, g.opts, ctx);
+      } catch (e) {
+        log("auction setup failed", e);
+        // not yet handed to GAM and no failsafe armed -> deliver without header bidding
+        if (ctx.stage === "start") { try { callGam(g.slots, g.opts); } catch (x) { log("GAM refresh failed", x); } }
+      }
+    });
   }
 
   /* ---------------- GPT hooks ---------------- */
