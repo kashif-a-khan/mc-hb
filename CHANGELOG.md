@@ -2,9 +2,9 @@
 
 ## 1.0.0 – 22 Dec 2026
 First production version.
-- **Prebid:** 11.15.0 under the `mcpbjs` name, banner only.
+- **Prebid:** 11.60.0 under the `mcpbjs` name, banner only.
 - **Bidders:** 11 (PubMatic, Index Exchange, Magnite, OpenX, Kargo, Taboola, Teads, AdKernel, InMobi, Jambojar, Rediads), with the IDs taken from OpenWrap profiles 8278 (desktop) and 8300 (WAP).
-- **Sizes:** the 12 banner sizes from the homepage, for both desktop and WAP.
+- **Sizes:** 17 banner sizes for both desktop and WAP: the 12 homepage sizes plus 970x250, 160x600, 120x600, 320x480 and 320x100.
 - **Amazon A9:** works through OpenWrap-compatible `OWT.registerExternalBidders` / `notifyExternalBiddingComplete`. Registrations are cleaned up once used and expire after 30 s.
 - **GPT:** hooked before the page's `enableServices`. Slots from `display()` and `refresh()` are batched over 30 ms, and each batch goes to GAM in one request after the auction (keeps SRA, roadblocks and companion ads working).
 - **Auction lock:** a slot already in a running auction is skipped. Slots destroyed during an auction are not refreshed.
@@ -21,3 +21,12 @@ First production version.
 - **A9 expiry:** groups never notified expire on a timer after 30 s and release anything waiting on them.
 - **GPT wait:** the wait for GPT services is capped at 30 s, after which the queue is dropped with a console warning.
 - **Panel rollback:** a new "All partners off (A9 only)" button.
+- **Round 3 review:**
+  - **Lazy-load pages:** if the page calls `disableInitialLoad()` itself, `display()` only registers the slot, and the page's own `refresh()` loads it. Pages that rely on GPT's initial load, like the Moneycontrol homepage, keep loading on `display()`. This can be forced with `config.displayLoads`.
+  - **One size per request:** each slot now becomes one single-size Prebid ad unit per size. These "twin" units all share the slot's element id as code, so bidders get one size per request, size-level reporting is clean, and GAM header bidding still sees one code per slot.
+  - **Non-HB slots:** slots with neither header bidding nor A9 only wait for the auction if the page uses SRA (`enableSingleRequest`). Otherwise they go to GAM at once. This can be forced with `config.holdNonHbSlots`.
+  - **Consent:** TCF (`consentManagementTcf` + `tcfControl`) and GPP (`consentManagementGpp` + `gppControl_usnat` / `gppControl_usstates`) modules added, configured with 1 s timeouts and `defaultGdprScope: false`. If a consent platform is present, consent strings reach bidders and storage and user syncs are restricted. With no consent platform the auction is unaffected.
+  - **Currency:** the currency module is added with `adServerCurrency: USD`. Bids in INR or any other currency are converted instead of being read as USD.
+  - **More sizes:** 970x250, 160x600, 120x600, 320x480 and 320x100 added. Bidders hold IDs for these from OpenWrap, and they only matter where a page uses them.
+  - **MCM paths:** ad unit paths like `/1039154,<child>/...` are treated as `/1039154/...` for matching.
+  - **Prebid:** build moved from 11.15.0 to 11.60.0.

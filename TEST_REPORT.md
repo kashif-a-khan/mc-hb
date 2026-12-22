@@ -1,12 +1,14 @@
 # MCHB 1.0.0 – test report
 
+All 20 tests pass.
+
 ## Automated tests (run, all passing)
 
 `node test/wrapper.test.js` runs `src/wrapper.js` against simulated GPT, Prebid and A9 in Node. These tests check the wrapper's logic. They make **no** real bidder, GPT or GAM requests.
 
 | # | What is checked | Result |
 |---|---|---|
-| 1 | `display()` calls are batched into one auction and one GAM call per batch; ad units are built correctly (PubMatic size slots, IX per ad unit with case-insensitive matching and one size each); disabled bidder skipped | pass |
+| 1 | `display()` calls are batched into one auction; one single-size twin ad unit per size (PubMatic size slots, IX per ad unit with case-insensitive matching); size not in the list filtered out; disabled bidder skipped. Without SRA, slots with neither HB nor A9 go to GAM at once; with SRA the whole batch goes in one GAM call | pass |
 | 2 | The page's `refresh()` goes through an auction | pass |
 | 3 | Prebid never answers: the failsafe calls GAM once | pass |
 | 4 | Wrapper loads after the page queued its GPT setup: `disableInitialLoad` still runs before `enableServices` | pass |
@@ -24,6 +26,8 @@
 | 16 | A9 group never notified → released by timed expiry; repeated refreshes leave no locks | pass |
 | 17 | GPT services never enabled → queue dropped after the wait limit with a warning; no endless polling | pass |
 | 18 | R2-01: unexpected error while setting up an auction → one fallback GAM call | pass |
+| 19 | Round 3: page calls `disableInitialLoad()` itself → `display()` of 5 slots makes no auction and no GAM request; `refresh()` of one slot auctions and loads only that one. Homepage-style page still loads on `display()` | pass |
+| 20 | Round 3: MCM child-network path `/1039154,<child>/...` gets header bidding | pass |
 
 The panel's rollback button (all partners off) was also checked in headless Chrome, in demo mode.
 
@@ -38,6 +42,10 @@ These need real bidders, GPT and GAM:
 - Slot destroy/recreate behaviour on the actual templates.
 - Rollback: all partners off → A9-only delivery confirmed in GAM.
 - Latency on real devices and networks.
+- Twin per-size ad units with GAM 360 header bidding: one code per slot, bids from all twins compete for it.
+- Consent modules with a real consent platform (EU, UK and US): consent strings in bidder requests, storage and syncs blocked without consent; with no consent platform, no added delay.
+- Currency module: the rate file loads from the jsDelivr Prebid currency file; a non-USD test bid is converted correctly.
+- Prebid 11.60.0 build: if `smarthubBidAdapter` is missing, switch to `attekmiBidAdapter`.
 - Privacy/legal sign-off for the regions served and for storage and user syncs. This is a release dependency outside the code.
 
 ## Assumptions

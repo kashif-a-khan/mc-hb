@@ -136,8 +136,11 @@
   /* ---------------- slot → ad unit ---------------- */
 
   // GAM ad unit codes are case-insensitive (pages use both MC_ENG_DESKTOP and MC_ENG_Desktop)
+  // "/1039154,21751243814/..." (MCM child network) -> "/1039154/..."
+  function normPath(path) { return String(path || "").replace(/^\/(\d+),\d+\//, "/$1/"); }
+
   function profileFor(path) {
-    var ps = CFG.profiles || [], lp = path.toLowerCase();
+    var ps = CFG.profiles || [], lp = normPath(path).toLowerCase();
     for (var i = 0; i < ps.length; i++) if (lp.indexOf(String(ps[i].pathPrefix).toLowerCase()) === 0) return ps[i];
     return null;
   }
@@ -165,22 +168,27 @@
     return out;
   }
 
-  function buildAdUnit(slot) {
-    var path = slot.getAdUnitPath();
+  // Returns Prebid ad units for a slot: one single-size unit per size, all sharing the slot's
+  // element id as code ("twin" ad units), so each bidder request carries exactly one size and
+  // GAM header bidding still sees one code per GPT slot. Returns [] if the slot is not eligible.
+  function buildAdUnits(slot) {
+    var path = normPath(slot.getAdUnitPath());
     var prof = profileFor(path);
-    if (!prof) return null;
+    if (!prof) return [];
     var allowed = {};
     (prof.sizes || []).forEach(function (s) { allowed[s[0] + "x" + s[1]] = true; });
     var sizes = slotSizes(slot).filter(function (s) { return allowed[s[0] + "x" + s[1]]; });
-    if (!sizes.length) return null;
+    if (!sizes.length) return [];
 
-    var bids = [];
+    var code = slot.getSlotElementId();
+    var perSize = {}, anySize = [];
+    sizes.forEach(function (s) { perSize[s[0] + "x" + s[1]] = []; });
     var bidders = prof.bidders || {};
-    Object.keys(bidders).forEach(function (code) {
-      var b = bidders[code];
+    Object.keys(bidders).forEach(function (bc) {
+      var b = bidders[bc];
       if (!b || b.enabled === false) return;
       if (b.byAdUnit || b.bySize || b.adSlotFromSize) {
-        // one bid per size: ad-unit specific IDs first, then size IDs
+        // ad-unit specific IDs first, then size IDs
         var idx = b.byAdUnit ? adUnitIndex(b) : null;
         sizes.forEach(function (s) {
           var sz = s[0] + "x" + s[1];
@@ -188,24 +196,24 @@
                   (b.adSlotFromSize ? { adSlot: sz + "@" + sz } : null); // PubMatic OpenWrap-style adSlot
           if (p) {
             var prm = assign({}, b.params, p);
-            if (b.sizeParam) prm.size = [s[0], s[1]];   // e.g. IX: one request per size
-            bids.push({ bidder: code, params: prm });
+            if (b.sizeParam) prm.size = [s[0], s[1]];
+            perSize[sz].push({ bidder: bc, params: prm });
           }
         });
       } else if (b.params) {
-        bids.push({ bidder: code, params: assign({}, b.params) });
+        anySize.push({ bidder: bc, params: assign({}, b.params) });   // bidder without size IDs: all sizes
       }
     });
-    if (!bids.length) return null;
 
-    return {
-      code: slot.getSlotElementId(),
-      mediaTypes: { banner: { sizes: sizes } },
-      bids: bids,
-      _profile: prof.name,
-      _path: path
-    };
+    var units = [];
+    sizes.forEach(function (s) {
+      var bids = perSize[s[0] + "x" + s[1]];
+      if (bids.length) units.push({ code: code, mediaTypes: { banner: { sizes: [s] } }, bids: bids, _profile: prof.name });
+    });
+    if (anySize.length) units.push({ code: code, mediaTypes: { banner: { sizes: sizes } }, bids: anySize, _profile: prof.name });
+    return units;
   }
+
 
   /* ---------------- auction ---------------- */
 
@@ -264,20 +272,38 @@
     });
     if (!batch.length) { ctx.stage = "gam"; return; }
 
-    var units = [], ids = [];
+    var units = [], ids = [], hbIds = {};
     batch.forEach(function (s) {
       var id = slotId(s);
+      var before = units.length;
       if (id) ids.push(id);
-      try { var u = buildAdUnit(s); if (u) units.push(u); }
+      try { units = units.concat(buildAdUnits(s)); if (units.length > before) hbIds[id] = true; }
       catch (e) { log("ad unit build failed for " + id + " – sent to GAM without HB", e); }
     });
     var pendingExt = pendingExtFor(ids);
 
     if (!units.length && !pendingExt.length) { ctx.stage = "gam"; callGam(batch, opts); return; }
 
-    var codes = units.map(function (u) { return u.code; });
+    // Slots with neither Prebid nor A9 only wait for the batch if the page uses SRA (one request
+    // for all slots, roadblocks); otherwise they go to GAM now instead of waiting ~1.2 s.
+    var holdOthers = CFG.holdNonHbSlots != null ? !!CFG.holdNonHbSlots : sra;
+    if (!holdOthers) {
+      var extIds = {};
+      pendingExt.forEach(function (e) { e.slots.forEach(function (x) { extIds[x] = true; }); });
+      var others = batch.filter(function (s) { var id = slotId(s); return !hbIds[id] && !extIds[id]; });
+      if (others.length) {
+        batch = batch.filter(function (s) { return others.indexOf(s) === -1; });
+        ids = batch.map(slotId);
+        ctx.stage = "gam-partial";
+        ctx.remaining = batch;
+        callGam(others, opts);
+      }
+    }
+
+    var codes = [];
+    units.forEach(function (u) { if (codes.indexOf(u.code) === -1) codes.push(u.code); });
     var auction = { slots: batch, deferred: [] };
-    var rec = { at: Date.now(), codes: codes, slots: ids.length, profiles: units.map(function (u) { return u._profile; }), state: "running" };
+    var rec = { at: Date.now(), codes: codes, units: units.length, slots: ids.length, state: "running" };
     api.auctions.push(rec);
     if (api.auctions.length > 50) api.auctions.shift();
     log("auction start", codes, "batch", ids);
@@ -384,7 +410,8 @@
       } catch (e) {
         log("auction setup failed", e);
         // not yet handed to GAM and no failsafe armed -> deliver without header bidding
-        if (ctx.stage === "start") { try { callGam(g.slots, g.opts); } catch (x) { log("GAM refresh failed", x); } }
+        var rest = ctx.stage === "start" ? g.slots : ctx.stage === "gam-partial" ? ctx.remaining : null;
+        if (rest) { try { callGam(rest, g.opts); } catch (x) { log("GAM refresh failed", x); } }
       }
     });
   }
@@ -399,12 +426,28 @@
     return all.filter(function (s) { return s.getSlotElementId() === id; });
   }
 
+  var sra = false;            // page called enableSingleRequest()
+  var pageOwnsLoad = false;   // page called disableInitialLoad() itself -> it loads slots with refresh()
+
   function hookGpt() {
     pubads = gt.pubads();
-    if (gt.pubadsReady && !pubads.isInitialLoadDisabled()) {
+    var already = false;
+    try { already = pubads.isInitialLoadDisabled(); } catch (e) {}
+    if (already) pageOwnsLoad = true;   // page disabled initial load before we got here
+    if (gt.pubadsReady && !already) {
       if (w.console) console.warn("[MCHB] loaded after enableServices(); first ads will load without header bidding");
     }
     pubads.disableInitialLoad();
+    var origDisable = pubads.disableInitialLoad;
+    pubads.disableInitialLoad = function () {
+      pageOwnsLoad = true;
+      log("page disables initial load itself: display() only registers slots, refresh() loads them");
+      return origDisable.apply(pubads, arguments);
+    };
+    if (typeof pubads.enableSingleRequest === "function") {
+      var origSra = pubads.enableSingleRequest;
+      pubads.enableSingleRequest = function () { sra = true; return origSra.apply(pubads, arguments); };
+    }
     origRefresh = pubads.refresh;
 
     pubads.refresh = function (slots, opts) {
@@ -415,7 +458,12 @@
     var origDisplay = gt.display;
     gt.display = function (arg) {
       var r = origDisplay.apply(this, arguments);
-      try { enqueue(findSlots(arg)); } catch (e) { log("display hook error", e); }
+      // display() loads the ad only when the page relies on GPT's initial load (as on Moneycontrol,
+      // where OpenWrap did this). If the page disabled initial load itself, it calls refresh() later
+      // (lazy load etc.) and we must not request the slot early.
+      var mode = CFG.displayLoads == null ? "auto" : CFG.displayLoads;
+      var loads = mode === "auto" ? !pageOwnsLoad : !!mode;
+      if (loads) { try { enqueue(findSlots(arg)); } catch (e) { log("display hook error", e); } }
       return r;
     };
 

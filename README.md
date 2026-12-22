@@ -99,6 +99,17 @@ If Prebid or A9 hangs, GAM is still called after `failsafeTimeout` (2 s).
 **Failure principle:** if Prebid fails, A9 and GAM still deliver. If A9 fails, Prebid and GAM still deliver. If both fail, GAM still delivers. See `TEST_REPORT.md` for the tested failure paths.
 
 Other behaviour:
+- **When `display()` loads an ad:**
+  - On pages that rely on GPT's initial load, like the Moneycontrol homepage, `display()` loads the ad.
+  - On pages that call `disableInitialLoad()` themselves (lazy load), `display()` only registers the slot, and the page's own `refresh()` loads it.
+  - To force either behaviour, set `config.displayLoads` to `true` or `false`.
+- **One size per request:** each slot becomes one single-size Prebid ad unit per size. These "twin" units all share the slot's element id as code, so each bidder request carries exactly one size.
+- **Slots without header bidding or A9:**
+  - They go to GAM at once.
+  - On pages using `enableSingleRequest` (SRA), they wait and go in the same request as the rest of the batch.
+  - To force either behaviour, use `config.holdNonHbSlots`.
+- **Consent:** TCF and GPP modules are built in (`prebidConfig.consentManagement`). They only act when a consent platform is on the page. Network18 still needs legal sign-off for the regions served, including India's DPDP Act.
+- **Currency:** the currency module converts non-USD bids to USD.
 - **One GAM request per batch:** all slots in a batch go to GAM together, including those without header bidding, so roadblocks and companion ads keep working.
 - **No overlapping auctions:** a slot that is already in a running auction is skipped. The running auction refreshes it.
 - **Removed slots:** slots destroyed during an auction are not refreshed.

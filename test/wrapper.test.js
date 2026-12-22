@@ -16,7 +16,7 @@ cfg.profiles.forEach(p => {
 cfg.profiles[0].bidders.ix.byAdUnit["/1039154/MC_ENG_Desktop/home/atf@728x90"] = { siteId: "TEST728" };
 const src = fs.readFileSync(path.join(root, "src/wrapper.js"), "utf8");
 
-function makeEnv({ prebidHangs = false, prebidLate = false, removeThrows = false, gptLater = false, gptNever = false, onLoad = null, search = "", hostname = "www.moneycontrol.com", cfgPatch = null } = {}) {
+function makeEnv({ sra = false, pageDisables = false, prebidHangs = false, prebidLate = false, removeThrows = false, gptLater = false, gptNever = false, onLoad = null, search = "", hostname = "www.moneycontrol.com", cfgPatch = null } = {}) {
   const beacons = [];
   let mockSet = false;
   const handlers = {};
@@ -38,7 +38,7 @@ function makeEnv({ prebidHangs = false, prebidLate = false, removeThrows = false
     };
   }
   const slots = [
-    Slot("/1039154/MC_ENG_DESKTOP/home/atf", "d1", [[728, 90], [970, 90], [970, 250]]),
+    Slot("/1039154/MC_ENG_DESKTOP/home/atf", "d1", [[728, 90], [970, 90], [970, 66]]),
     Slot("/1039154/MC_ENG_DESKTOP/home/rhs", "d2", [[300, 250], "fluid"]),
     Slot("/1039154/MC_ENG_PWA/article/top", "m1", [[320, 50], [300, 250]]),
     Slot("/1039154/OTHER/unit", "x1", [[300, 250]]),
@@ -49,11 +49,13 @@ function makeEnv({ prebidHangs = false, prebidLate = false, removeThrows = false
     disableInitialLoad() { initialDisabled = true; },
     isInitialLoadDisabled: () => initialDisabled,
     getSlots: () => slots,
+    enableSingleRequest() { return true; },
     refresh(s) { gamCalls.push((s || slots).map(x => x.getSlotElementId()).sort()); },
   };
   const order = [];
   const googletag = {
     cmd: gptLater ? [() => { order.push("page:enableServices"); googletag.pubadsReady = true; }] : { push: f => f() },
+    _pageSetup() { if (sra) pubads.enableSingleRequest(); if (pageDisables) pubads.disableInitialLoad(); },
     pubadsReady: false,
     pubads: () => pubads, display() {},
   };
@@ -83,6 +85,7 @@ function makeEnv({ prebidHangs = false, prebidLate = false, removeThrows = false
   const navigator = { sendBeacon: (url, blob) => { beacons.push(blob); return true; } };
   vm.runInNewContext(src, { window: win, setTimeout, clearTimeout, setInterval: () => 0, console, Date, Math,
     navigator, Blob, document: { visibilityState: "visible" } });
+  googletag._pageSetup();
   if (gptLater) { const q = googletag.cmd; googletag.cmd = { push: f => f() }; q.forEach(f => f()); }
   else if (!gptNever) googletag.pubadsReady = true; // page called enableServices()
   // simulate Prebid loading: drain que, then make push synchronous
@@ -102,23 +105,27 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     ["d1", "d2", "m1", "x1", "d3"].forEach(id => e.googletag.display(id));
     await wait(10);
     assert.strictEqual(e.requests.length, 0, "batched, not yet sent");
-    assert.strictEqual(e.gamCalls.length, 0, "no slot goes to GAM before the auction");
+    assert.strictEqual(e.gamCalls.length, 0, "nothing goes to GAM before the batch window closes");
     await wait(50);
     assert.strictEqual(e.requests.length, 1, "single auction");
     const units = e.requests[0];
-    assert.deepStrictEqual(J(units.map(u => u.code).sort()), ["d1", "d2", "m1"]);
-    const d1 = units.find(u => u.code === "d1");
-    assert.deepStrictEqual(J(d1.mediaTypes.banner.sizes), [[728, 90], [970, 90]], "970x250 filtered out");
-    assert.deepStrictEqual(J(d1.bids), [
+    assert.deepStrictEqual([...new Set(units.map(u => u.code))].sort(), ["d1", "d2", "m1"]);
+    const d1 = units.filter(u => u.code === "d1");
+    assert.deepStrictEqual(J(d1.map(u => u.mediaTypes.banner.sizes)), [[[728, 90]], [[970, 90]]], "one single-size twin unit per size; 970x66 (not in the size list) filtered out");
+    assert.deepStrictEqual(J(d1[0].bids), [
       { bidder: "pubmatic", params: { publisherId: "113941", adSlot: "728x90@728x90" } },
-      { bidder: "pubmatic", params: { publisherId: "113941", adSlot: "970x90@970x90" } },
       { bidder: "ix", params: { siteId: "TEST728", size: [728, 90] } }
-    ], "pubmatic per size, ix only where the ad unit has an ID (case-insensitive)");
-    const m1 = units.find(u => u.code === "m1");
-    assert(m1.bids.some(b => b.params.adSlot === "320x50@320x50"), "wap profile used");
-    assert(!units[0].bids.some(b => b.bidder === "rubicon"), "disabled bidder skipped");
+    ], "728 unit: pubmatic + ix (case-insensitive ad unit match)");
+    assert.deepStrictEqual(J(d1[1].bids), [{ bidder: "pubmatic", params: { publisherId: "113941", adSlot: "970x90@970x90" } }], "970 unit: no ix id for that size");
+    assert(units.some(u => u.code === "m1" && u.bids.some(b => b.params.adSlot === "320x50@320x50")), "wap profile used");
+    assert(!units.some(u => u.bids.some(b => b.bidder === "rubicon")), "disabled bidder skipped");
     await wait(40);
-    assert.deepStrictEqual(J(e.gamCalls), [["d1", "d2", "d3", "m1", "x1"]], "whole batch in one GAM call after auction");
+    assert.deepStrictEqual(J(e.gamCalls), [["d3", "x1"], ["d1", "d2", "m1"]], "no SRA: slots without HB go at once, HB slots after the auction");
+    // with SRA the whole batch goes together
+    const s = makeEnv({ sra: true });
+    ["d1", "d2", "m1", "x1", "d3"].forEach(id => s.googletag.display(id));
+    await wait(80);
+    assert.deepStrictEqual(J(s.gamCalls), [["d1", "d2", "d3", "m1", "x1"]], "SRA page: one GAM call for the batch");
     assert(e.targeting.d1 && e.targeting.m1, "targeting set before refresh");
     console.log("ok 1 display batching + ad units");
   }
@@ -129,11 +136,11 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     e.pubads.refresh();
     await wait(80);
     assert.strictEqual(e.requests.length, 1);
-    assert.strictEqual(e.gamCalls.length, 1);
+    assert.strictEqual(e.gamCalls.length, 2, "non-HB slots at once + HB slots after the auction");
     e.pubads.refresh([e.slots[1]]);
     await wait(80);
     assert.strictEqual(e.requests.length, 2);
-    assert.deepStrictEqual(J(e.requests[1].map(u => u.code)), ["d2"]);
+    assert.deepStrictEqual([...new Set(e.requests[1].map(u => u.code))], ["d2"]);
     console.log("ok 2 refresh hook");
   }
 
@@ -160,10 +167,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     const id = OWT.registerExternalBidders(["d1", "d3"]);   // d1 = HB slot, d3 = 1x1 (A9 only)
     ["d1", "d2", "d3", "x1"].forEach(s => e.googletag.display(s));
     await wait(100);                                         // prebid done after ~20ms
-    assert.deepStrictEqual(J(e.gamCalls), [], "still waiting for A9");
+    assert.deepStrictEqual(J(e.gamCalls), [["x1"]], "x1 (no HB, no A9) not held back");
     OWT.notifyExternalBiddingComplete(id);
     await wait(10);
-    assert.deepStrictEqual(J(e.gamCalls), [["d1", "d2", "d3", "x1"]], "released together after A9 notify");
+    assert.deepStrictEqual(J(e.gamCalls[1]), ["d1", "d2", "d3"], "HB + A9 slots released together after A9 notify");
     assert(e.targeting.d1 && !e.targeting.d3, "prebid targeting only on HB slots");
     // A9-only batch (no HB slot) also waits for A9
     const e3 = makeEnv();
@@ -211,7 +218,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     e.pubads.refresh([e.slots[2]], { changeCorrelator: false });   // different object, same value
     await wait(60);
     assert.strictEqual(e.requests.length, 2, "d1 not auctioned twice; d2+m1 in one auction");
-    assert.deepStrictEqual(J(e.requests[1].map(u => u.code).sort()), ["d2", "m1"]);
+    assert.deepStrictEqual([...new Set(e.requests[1].map(u => u.code))].sort(), ["d2", "m1"]);
     await wait(cfg.failsafeTimeout + 100);
     const d1Calls = e.gamCalls.filter(c => c.includes("d1")).length;
     assert.strictEqual(d1Calls, 1, "d1 sent to GAM once");
@@ -247,8 +254,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     e.slots[1].getAdUnitPath = () => { throw new Error("bad slot"); };
     ["d1", "d2", "m1"].forEach(s => e.googletag.display(s));
     await wait(80);
-    assert.deepStrictEqual(J(e.requests[0].map(u => u.code).sort()), ["d1", "m1"]);
-    assert.deepStrictEqual(J(e.gamCalls), [["d1", "d2", "m1"]], "broken slot still delivered by GAM");
+    assert.deepStrictEqual([...new Set(e.requests[0].map(u => u.code))].sort(), ["d1", "m1"]);
+    assert.deepStrictEqual(J(e.gamCalls), [["d2"], ["d1", "m1"]], "broken slot still delivered by GAM");
     console.log("ok 10 R2-01 slot build failure isolated");
   }
 
@@ -359,6 +366,36 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     assert.deepStrictEqual(J(e.gamCalls), [["d1", "m1"]], "fallback GAM call, once");
     assert.strictEqual(e.requests.length, 0);
     console.log("ok 18 R2-01 setup error falls back to GAM exactly once");
+  }
+  // ---------- round 3 ----------
+
+  // 19. page disabled initial load itself (lazy load): display() only registers, refresh() loads
+  {
+    const e = makeEnv({ pageDisables: true });
+    ["d1", "d2", "m1", "x1", "d3"].forEach(id => e.googletag.display(id));
+    await wait(60);
+    assert.strictEqual(e.requests.length, 0, "no auction from display()");
+    assert.strictEqual(e.gamCalls.length, 0, "no GAM request from display()");
+    e.pubads.refresh([e.slots[0]]);            // page lazy-loads one slot
+    await wait(80);
+    assert.deepStrictEqual([...new Set(e.requests[0].map(u => u.code))], ["d1"], "only the refreshed slot auctioned");
+    assert.deepStrictEqual(J(e.gamCalls), [["d1"]]);
+    // page that relies on initial load (Moneycontrol homepage): display() loads
+    const m = makeEnv();
+    m.googletag.display("d1");
+    await wait(80);
+    assert.deepStrictEqual(J(m.gamCalls), [["d1"]]);
+    console.log("ok 19 lazy-load pages: display() only registers");
+  }
+
+  // 20. MCM-style path /1039154,<child>/... gets header bidding
+  {
+    const e = makeEnv();
+    e.slots.push(e.Slot("/1039154,21751243814/MC_ENG_DESKTOP/home/x", "d7", [[728, 90]]));
+    e.googletag.display("d7");
+    await wait(80);
+    assert.deepStrictEqual([...new Set(e.requests[0].map(u => u.code))], ["d7"]);
+    console.log("ok 20 MCM child-network path matched");
   }
   console.log("all wrapper tests passed");
 })().catch(e => { console.error(e); process.exit(1); });

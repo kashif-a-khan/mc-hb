@@ -84,6 +84,22 @@
         "SIZE",
         "DEAL"
       ]
+    },
+    "consentManagement": {
+      "gdpr": {
+        "cmpApi": "iab",
+        "timeout": 1000,
+        "actionTimeout": 1000,
+        "defaultGdprScope": false
+      },
+      "gpp": {
+        "cmpApi": "iab",
+        "timeout": 1000
+      }
+    },
+    "currency": {
+      "adServerCurrency": "USD",
+      "granularityMultiplier": 1
     }
   },
   "profiles": [
@@ -138,6 +154,26 @@
         [
           300,
           300
+        ],
+        [
+          970,
+          250
+        ],
+        [
+          160,
+          600
+        ],
+        [
+          120,
+          600
+        ],
+        [
+          320,
+          480
+        ],
+        [
+          320,
+          100
         ]
       ],
       "bidders": {
@@ -1084,6 +1120,26 @@
         [
           300,
           300
+        ],
+        [
+          970,
+          250
+        ],
+        [
+          160,
+          600
+        ],
+        [
+          120,
+          600
+        ],
+        [
+          320,
+          480
+        ],
+        [
+          320,
+          100
         ]
       ],
       "bidders": {

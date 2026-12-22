@@ -95,9 +95,9 @@ The `if( window.OWT )` guard stops a console error if MCHB ever fails to load.
 1. MCHB loads, hooks GPT (`disableInitialLoad`), then loads GPT.
 2. The page defines slots. A9 registers its slots via `OWT.registerExternalBidders` and starts `fetchBids`.
 3. The page calls `display()`. MCHB batches the slots:
-   - slots with any of the 12 configured banner sizes get a Prebid auction (728x90, 970x90, 990x90, 468x60, 300x250, 300x600, 336x280, 250x250, 300x300, 320x50, 300x50, 375x50);
+   - slots with any of the 17 configured banner sizes get a Prebid auction;
    - slots that are only in A9's list (1x1, 210x70, 300x150 …) just wait for A9;
-   - other slots in the same batch wait and go to GAM in the same request (keeps roadblocks / companion ads working);
+   - other slots go to GAM straight away. The page doesn't use `enableSingleRequest`, so there's no shared request to protect;
    - a batch with no header bidding or A9 slots goes to GAM straight away.
 4. When Prebid and A9 are both done (or after 2 s), MCHB sets the `hb_*` keys (A9 has already set its `amzn*` keys) and calls GAM, with all slots of the batch in one request, as OpenWrap did.
 
