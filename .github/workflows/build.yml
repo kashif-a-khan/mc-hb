@@ -1,0 +1,64 @@
+name: build mchb
+
+on:
+  push:
+    branches: [main]
+    paths: ["config/**", "src/**", "build/**", ".github/workflows/build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PREBID_VERSION: "11.15.0"
+  PREBID_GLOBAL: "mcpbjs"   # must match config.json → prebidGlobal
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Cache Prebid checkout
+        uses: actions/cache@v4
+        with:
+          path: prebid
+          key: prebid-${{ env.PREBID_VERSION }}-${{ env.PREBID_GLOBAL }}-${{ hashFiles('build/modules.json') }}
+
+      - name: Build Prebid
+        run: |
+          if [ ! -f prebid/build/dist/prebid.js ]; then
+            rm -rf prebid
+            git clone --depth 1 --branch "$PREBID_VERSION" https://github.com/prebid/Prebid.js.git prebid
+            cd prebid
+            node -e "const f='package.json',p=require('./'+f);p.globalVarName=process.env.PREBID_GLOBAL;require('fs').writeFileSync(f,JSON.stringify(p,null,2))"
+            npm ci
+            npx gulp build --modules=../build/modules.json
+          fi
+
+      - name: Bundle
+        run: node build/bundle.js prebid/build/dist/prebid.js
+
+      - name: Commit dist
+        run: |
+          git config user.name "mchb-bot"
+          git config user.email "mchb-bot@users.noreply.github.com"
+          git add dist/mchb.js
+          git diff --cached --quiet && exit 0
+          VER=$(node -p "require('./config/config.json').version")
+          git commit -m "build mchb $VER"
+          git push
+          # jsDelivr caches tags forever: bump config.json "version" for each release
+          if git ls-remote --exit-code --tags origin "v$VER" >/dev/null; then
+            echo "::warning::tag v$VER already exists – bump version in config.json to publish a new pinned file"
+          else
+            git tag "v$VER" && git push origin "v$VER"
+          fi
+
+      - name: Purge jsDelivr
+        run: |
+          curl -s "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/dist/mchb.js" || true
