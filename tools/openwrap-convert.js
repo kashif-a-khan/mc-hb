@@ -32,7 +32,7 @@ function bidders(A, prefixRe) {
   if (has("ix")) {
     const m = {};
     for (const [k, p] of Object.entries(A.ix.klm || {})) if (prefixRe.test(k)) m[k] = { siteId: String(p.siteID) };
-    b.ix = { enabled: true, byAdUnit: m };
+    b.ix = { enabled: true, sizeParam: true, byAdUnit: m };
   }
   if (has("rubicon")) b.rubicon = { enabled: true, params: { accountId: Number(A.rubicon.accountId) }, bySize: sizeMap(A.rubicon.klm, p => ({ siteId: Number(p.siteId), zoneId: Number(p.zoneId) })) };
   if (has("openx")) b.openx = { enabled: true, params: { delDomain: A.openx.delDomain }, bySize: sizeMap(A.openx.klm, p => ({ unit: String(p.unit) })) };

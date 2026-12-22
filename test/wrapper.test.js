@@ -16,8 +16,9 @@ cfg.profiles.forEach(p => {
 cfg.profiles[0].bidders.ix.byAdUnit["/1039154/MC_ENG_Desktop/home/atf@728x90"] = { siteId: "TEST728" };
 const src = fs.readFileSync(path.join(root, "src/wrapper.js"), "utf8");
 
-function makeEnv({ prebidHangs = false, gptLater = false, onLoad = null, search = "" } = {}) {
+function makeEnv({ prebidHangs = false, gptLater = false, onLoad = null, search = "", hostname = "www.moneycontrol.com", debugCalls = null } = {}) {
   const beacons = [];
+  let mockSet = false;
   const handlers = {};
   const gamCalls = [];
   const requests = [];
@@ -53,7 +54,7 @@ function makeEnv({ prebidHangs = false, gptLater = false, onLoad = null, search 
   pubads.disableInitialLoad = () => { order.push("mchb:disableInitialLoad"); origDisable(); };
   const pbjs = {
     que: [],
-    setConfig() {}, bidderSettings: {},
+    setConfig(c) { if (c && c.debugging) mockSet = true; }, bidderSettings: {},
     removeAdUnit() {},
     requestBids(o) {
       requests.push(o.adUnits);
@@ -66,7 +67,7 @@ function makeEnv({ prebidHangs = false, gptLater = false, onLoad = null, search 
   const win = {
     addEventListener() {},
     MCHB_CONFIG: c2, googletag, mcpbjs: pbjs, innerWidth: 1280, innerHeight: 800,
-    location: { search }, MCHB_onLoad: onLoad, localStorage: { getItem: () => null }, console,
+    location: { search, hostname }, MCHB_onLoad: onLoad, localStorage: { getItem: () => null }, console,
   };
   const navigator = { sendBeacon: (url, blob) => { beacons.push(blob); return true; } };
   vm.runInNewContext(src, { window: win, setTimeout, clearTimeout, setInterval: () => 0, console, Date, Math,
@@ -75,20 +76,21 @@ function makeEnv({ prebidHangs = false, gptLater = false, onLoad = null, search 
   else googletag.pubadsReady = true; // page called enableServices()
   // simulate Prebid loading: drain que, then make push synchronous
   pbjs.que.forEach(f => f()); pbjs.que.push = f => f();
-  return { order, win, slots, gamCalls, requests, targeting, pubads, googletag, isDisabled: () => initialDisabled };
+  return { get mockSet() { return mockSet; }, order, win, slots, gamCalls, requests, targeting, pubads, googletag, isDisabled: () => initialDisabled };
 }
 
 const J = x => JSON.parse(JSON.stringify(x));
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
-  // 1. display() of all slots -> one auction for eligible, immediate GAM for others
+  // 1. display() of all slots -> one auction, one GAM call for the whole batch
   {
     const e = makeEnv();
     assert(e.isDisabled(), "initial load disabled");
     ["d1", "d2", "m1", "x1", "d3"].forEach(id => e.googletag.display(id));
     await wait(10);
     assert.strictEqual(e.requests.length, 0, "batched, not yet sent");
+    assert.strictEqual(e.gamCalls.length, 0, "no slot goes to GAM before the auction");
     await wait(50);
     assert.strictEqual(e.requests.length, 1, "single auction");
     const units = e.requests[0];
@@ -98,14 +100,13 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     assert.deepStrictEqual(J(d1.bids), [
       { bidder: "pubmatic", params: { publisherId: "113941", adSlot: "728x90@728x90" } },
       { bidder: "pubmatic", params: { publisherId: "113941", adSlot: "970x90@970x90" } },
-      { bidder: "ix", params: { siteId: "TEST728" } }
+      { bidder: "ix", params: { siteId: "TEST728", size: [728, 90] } }
     ], "pubmatic per size, ix only where the ad unit has an ID (case-insensitive)");
     const m1 = units.find(u => u.code === "m1");
     assert(m1.bids.some(b => b.params.adSlot === "320x50@320x50"), "wap profile used");
     assert(!units[0].bids.some(b => b.bidder === "rubicon"), "disabled bidder skipped");
-    assert.deepStrictEqual(J(e.gamCalls[0]), ["d3", "x1"], "non-HB slots go straight to GAM");
     await wait(40);
-    assert.deepStrictEqual(J(e.gamCalls[1]), ["d1", "d2", "m1"], "HB slots refreshed after auction");
+    assert.deepStrictEqual(J(e.gamCalls), [["d1", "d2", "d3", "m1", "x1"]], "whole batch in one GAM call after auction");
     assert(e.targeting.d1 && e.targeting.m1, "targeting set before refresh");
     console.log("ok 1 display batching + ad units");
   }
@@ -116,7 +117,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     e.pubads.refresh();
     await wait(80);
     assert.strictEqual(e.requests.length, 1);
-    assert.strictEqual(e.gamCalls.length, 2);
+    assert.strictEqual(e.gamCalls.length, 1);
     e.pubads.refresh([e.slots[1]]);
     await wait(80);
     assert.strictEqual(e.requests.length, 2);
@@ -140,19 +141,33 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     console.log("ok 4 hook runs before page enableServices");
   }
 
-  // 5. A9 via OWT: slots registered as external wait for notify; others don't
+  // 5. A9 via OWT: batch waits for A9 as well as Prebid; registry is cleaned up
   {
     const e = makeEnv();
     const OWT = e.win.OWT;
     const id = OWT.registerExternalBidders(["d1", "d3"]);   // d1 = HB slot, d3 = 1x1 (A9 only)
     ["d1", "d2", "d3", "x1"].forEach(s => e.googletag.display(s));
     await wait(100);                                         // prebid done after ~20ms
-    assert.deepStrictEqual(J(e.gamCalls), [["x1"]], "only the non-registered plain slot went out");
-    // d2 (HB, not registered with A9) is in the same batch as d1, so it waits with it
+    assert.deepStrictEqual(J(e.gamCalls), [], "still waiting for A9");
     OWT.notifyExternalBiddingComplete(id);
     await wait(10);
-    assert.deepStrictEqual(J(e.gamCalls[1]), ["d1", "d2", "d3"], "rest released after A9 notify");
+    assert.deepStrictEqual(J(e.gamCalls), [["d1", "d2", "d3", "x1"]], "released together after A9 notify");
     assert(e.targeting.d1 && !e.targeting.d3, "prebid targeting only on HB slots");
+    // A9-only batch (no HB slot) also waits for A9
+    const e3 = makeEnv();
+    const id3 = e3.win.OWT.registerExternalBidders(["d3"]);
+    e3.googletag.display("d3");
+    await wait(60);
+    assert.deepStrictEqual(J(e3.gamCalls), []);
+    e3.win.OWT.notifyExternalBiddingComplete(id3);
+    assert.deepStrictEqual(J(e3.gamCalls), [["d3"]]);
+    // notified before the auction -> nothing to wait for
+    const e4 = makeEnv();
+    const id4 = e4.win.OWT.registerExternalBidders(["d3"]);
+    e4.win.OWT.notifyExternalBiddingComplete(id4);
+    e4.googletag.display("d3");
+    await wait(60);
+    assert.deepStrictEqual(J(e4.gamCalls), [["d3"]], "A9 already done");
     // A9 never answers -> failsafe
     const e2 = makeEnv();
     e2.win.OWT.registerExternalBidders(["m1"]);
@@ -173,6 +188,44 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     assert.strictEqual(m, 1, "onLoad still called with mchb_off");
     assert(typeof off.win.OWT.registerExternalBidders === "function", "OWT shim present even when off");
     console.log("ok 6 onLoad callback");
+  }
+  // 7. overlapping calls for a slot in a running auction are dropped; equal opts share a batch
+  {
+    const e = makeEnv({ prebidHangs: true });
+    e.googletag.display("d1");
+    await wait(60);                                   // auction for d1 running (prebid hangs)
+    e.pubads.refresh([e.slots[0]]);                   // page refreshes d1 again
+    e.pubads.refresh([e.slots[1]], { changeCorrelator: false });
+    e.pubads.refresh([e.slots[2]], { changeCorrelator: false });   // different object, same value
+    await wait(60);
+    assert.strictEqual(e.requests.length, 2, "d1 not auctioned twice; d2+m1 in one auction");
+    assert.deepStrictEqual(J(e.requests[1].map(u => u.code).sort()), ["d2", "m1"]);
+    await wait(cfg.failsafeTimeout + 100);
+    const d1Calls = e.gamCalls.filter(c => c.includes("d1")).length;
+    assert.strictEqual(d1Calls, 1, "d1 sent to GAM once");
+    console.log("ok 7 auction lock + option grouping");
+  }
+
+  // 8. slot destroyed during the auction is not refreshed
+  {
+    const e = makeEnv();
+    e.googletag.display("d1"); e.googletag.display("d2");
+    await wait(35);                                   // auction started
+    e.slots.splice(1, 1);                             // d2 destroyed
+    await wait(60);
+    assert.deepStrictEqual(J(e.gamCalls), [["d1"]]);
+    console.log("ok 8 destroyed slot skipped");
+  }
+
+  // 9. mock bids only on QA hosts
+  {
+    const warn = console.warn; console.warn = () => {};
+    const live = makeEnv({ search: "?mchb_mock=1", hostname: "www.moneycontrol.com" });
+    const qa = makeEnv({ search: "?mchb_mock=1", hostname: "localhost" });
+    console.warn = warn;
+    assert.strictEqual(live.mockSet, false, "mock refused on production host");
+    assert.strictEqual(qa.mockSet, true, "mock allowed on localhost");
+    console.log("ok 9 mock restricted to QA hosts");
   }
   console.log("all wrapper tests passed");
 })().catch(e => { console.error(e); process.exit(1); });

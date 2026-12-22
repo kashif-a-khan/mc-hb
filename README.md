@@ -94,7 +94,12 @@ The wrapper:
 - runs Prebid for eligible slots and waits for external bidders registered via `OWT.registerExternalBidders` (Amazon A9);
 - sets the `hb_*` keys and calls GAM.
 
-If Prebid or A9 hangs, GAM is still called after `failsafeTimeout` (2.5 s).
+If Prebid or A9 hangs, GAM is still called after `failsafeTimeout` (2 s).
+
+Other behaviour:
+- **One GAM request per batch:** all slots in a batch go to GAM together, including those without header bidding, so roadblocks and companion ads keep working.
+- **No overlapping auctions:** a slot that is already in a running auction is skipped. The running auction refreshes it.
+- **Removed slots:** slots destroyed during an auction are not refreshed.
 
 Optional: set `window.MCHB_onLoad = loadGpt` before the script, and MCHB calls it once it has loaded.
 
@@ -145,7 +150,8 @@ When a header bidder is competing in an auction, GAM removes the matching Price 
   - every enabled bidder returns a mock $1.50 bid;
   - the panel shows the `hb_*` targeting on each slot;
   - "Render winning bid without GAM" checks that the creative renders.
-- On the live site, add `?mchb_debug=1` for console logs, `?mchb_mock=1` for mock bids, or `?mchb_off=1` to turn header bidding off for that page view. `MCHB.auctions` in the console shows the latest auctions and how long each took.
+- On the live site, add `?mchb_debug=1` for console logs or `?mchb_off=1` to turn header bidding off for that page view.
+- Mock bids (`?mchb_mock=1`) only work on hosts listed in `config.json → mockHosts` (localhost and local files by default). Add your staging hostname there, e.g. `"*.stg.moneycontrol.com"`. On production the flag is ignored, so nobody can inject fake $1.50 bids into GAM. `MCHB.auctions` in the console shows the latest auctions and how long each took.
 
 ## 6. Panel
 

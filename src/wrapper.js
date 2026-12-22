@@ -17,17 +17,17 @@
    *   id = OWT.registerExternalBidders([elementId, ...]);
    *   ... apstag.setDisplayBids(); OWT.notifyExternalBiddingComplete(id);
    * An auction waits for registered external bidders on its slots (up to the failsafe). */
-  var ext = {}, extSeq = 0;
+  var ext = {}, extSeq = 0, EXT_TTL = 30000;
   var OWT = w.OWT = w.OWT || {};
   OWT.registerExternalBidders = function (slotIds) {
     var id = "mchb_ext_" + (++extSeq);
-    ext[id] = { slots: (slotIds || []).slice(), done: false, waiters: [] };
+    ext[id] = { slots: (slotIds || []).slice(), at: Date.now(), waiters: [] };
     return id;
   };
   OWT.notifyExternalBiddingComplete = function (id) {
     var e = ext[id];
-    if (!e || e.done) return;
-    e.done = true;
+    if (!e) return;
+    delete ext[id];               // done: nothing needs it any more
     e.waiters.splice(0).forEach(function (f) { try { f(); } catch (x) {} });
   };
 
@@ -43,12 +43,24 @@
 
   var qs = "";
   try { qs = w.location.search || ""; } catch (e) {}
+  function qaHost(list) {
+    var h = "";
+    try { h = String(w.location.hostname || ""); } catch (e) {}
+    return list.some(function (p) {
+      p = String(p);
+      return p.indexOf("*.") === 0 ? (h === p.slice(2) || h.slice(-(p.length - 1)) === p.slice(1)) : h === p;
+    });
+  }
   function flag(name) {
     if (new RegExp("[?&]" + name + "=1").test(qs)) return true;
     try { return w.localStorage.getItem(name) === "1"; } catch (e) { return false; }
   }
   var DEBUG = flag("mchb_debug");
   var MOCK = flag("mchb_mock");
+  if (MOCK && !qaHost(CFG.mockHosts || ["localhost", "127.0.0.1", ""])) {
+    MOCK = false;
+    if (w.console) console.warn("[MCHB] mchb_mock ignored on this host (only allowed on config.mockHosts)");
+  }
   var DISABLED = flag("mchb_off");
 
   function log() {
@@ -167,7 +179,11 @@
           var sz = s[0] + "x" + s[1];
           var p = (idx && idx[(path + "@" + sz).toLowerCase()]) || (b.bySize && b.bySize[sz]) ||
                   (b.adSlotFromSize ? { adSlot: sz + "@" + sz } : null); // PubMatic OpenWrap-style adSlot
-          if (p) bids.push({ bidder: code, params: assign({}, b.params, p) });
+          if (p) {
+            var prm = assign({}, b.params, p);
+            if (b.sizeParam) prm.size = [s[0], s[1]];   // e.g. IX: one request per size
+            bids.push({ bidder: code, params: prm });
+          }
         });
       } else if (b.params) {
         bids.push({ bidder: code, params: assign({}, b.params) });
@@ -190,6 +206,8 @@
   var pubads = null;
 
   function callGam(slots, opts) {
+    var live = pubads.getSlots();
+    slots = slots.filter(function (s) { return live.indexOf(s) !== -1; });   // skip slots destroyed meanwhile
     if (!slots.length) return;
     log("GAM refresh", slots.map(function (s) { return s.getSlotElementId(); }));
     if (opts === undefined) origRefresh.call(pubads, slots);
@@ -197,46 +215,57 @@
   }
 
   function pendingExtFor(ids) {
-    return Object.keys(ext).map(function (k) { return ext[k]; }).filter(function (e) {
-      return !e.done && e.slots.some(function (id) { return ids.indexOf(id) !== -1; });
-    });
+    var now = Date.now();
+    return Object.keys(ext).filter(function (k) {
+      if (now - ext[k].at > EXT_TTL) { delete ext[k]; return false; }   // never notified: forget it
+      return ext[k].slots.some(function (id) { return ids.indexOf(id) !== -1; });
+    }).map(function (k) { return ext[k]; });
   }
 
-  function runAuction(slots, opts) {
-    var units = [], waitSlots = [], now = [];
-    slots.forEach(function (s) {
-      var u = buildAdUnit(s);
-      if (u) { units.push(u); waitSlots.push(s); }
-      else if (pendingExtFor([s.getSlotElementId()]).length) waitSlots.push(s); // A9-only slot
-      else now.push(s);
-    });
-    if (now.length) callGam(now, opts);
-    if (!waitSlots.length) return;
+  var inFlight = [];   // slots whose auction is running; the running auction will refresh them
+  function busy(s) { return inFlight.indexOf(s) !== -1; }
 
+  function runAuction(slots, opts) {
+    // drop slots already in an auction (overlapping display/refresh calls)
+    slots = slots.filter(function (s) {
+      if (busy(s)) { log("skip " + s.getSlotElementId() + ": auction already running"); return false; }
+      return true;
+    });
+    if (!slots.length) return;
+
+    var units = [];
+    slots.forEach(function (s) { var u = buildAdUnit(s); if (u) units.push(u); });
+    var ids = slots.map(function (s) { return s.getSlotElementId(); });
+    var pendingExt = pendingExtFor(ids);
+
+    // nothing to wait for -> straight to GAM
+    if (!units.length && !pendingExt.length) { callGam(slots, opts); return; }
+
+    // otherwise all slots of the batch go to GAM together after the auction (keeps SRA / roadblocks intact)
     var codes = units.map(function (u) { return u.code; });
-    var ids = waitSlots.map(function (s) { return s.getSlotElementId(); });
-    var rec = { at: Date.now(), codes: codes, profiles: units.map(function (u) { return u._profile; }), state: "running" };
+    var rec = { at: Date.now(), codes: codes, slots: ids.length, profiles: units.map(function (u) { return u._profile; }), state: "running" };
     api.auctions.push(rec);
     if (api.auctions.length > 50) api.auctions.shift();
-    log("auction start", codes, "slots", ids);
+    log("auction start", codes, "batch", ids);
+    inFlight = inFlight.concat(slots);
 
     var finished = false;
     function finish(reason) {
       if (finished) return;
       finished = true;
       clearTimeout(failsafe);
+      pendingExt.forEach(function (e) { var i = e.waiters.indexOf(partDone); if (i !== -1) e.waiters.splice(i, 1); });
+      inFlight = inFlight.filter(function (s) { return slots.indexOf(s) === -1; });
       rec.state = reason;
       rec.ms = Date.now() - rec.at;
       try {
         if (codes.length && typeof pb.setTargetingForGPTAsync === "function") pb.setTargetingForGPTAsync(codes);
       } catch (e) { log("setTargeting failed", e); }
       log("auction " + reason + " in " + rec.ms + "ms");
-      callGam(waitSlots, opts);
+      callGam(slots, opts);
     }
-    var failsafe = setTimeout(function () { finish("failsafe"); }, CFG.failsafeTimeout || 2500);
+    var failsafe = setTimeout(function () { finish("failsafe"); }, CFG.failsafeTimeout || 2000);
 
-    // wait for Prebid (if any HB units) + external bidders (A9) registered for these slots
-    var pendingExt = pendingExtFor(ids);
     var waiting = (units.length ? 1 : 0) + pendingExt.length;
     if (pendingExt.length) log("waiting for " + pendingExt.length + " external bidder group(s)");
     function partDone() { if (--waiting === 0) finish("done"); }
@@ -265,8 +294,10 @@
 
   var queue = [], timer = null;
 
+  function optsKey(o) { try { return o === undefined ? "" : JSON.stringify(o); } catch (e) { return String(Math.random()); } }
+
   function enqueue(slots, opts) {
-    slots.forEach(function (s) { queue.push({ slot: s, opts: opts }); });
+    slots.forEach(function (s) { queue.push({ slot: s, opts: opts, key: optsKey(opts) }); });
     if (!timer) timer = setTimeout(flush, CFG.batchDelay || 30);
   }
 
@@ -277,8 +308,8 @@
     var groups = [];
     items.forEach(function (it) {
       var g = null;
-      for (var i = 0; i < groups.length; i++) if (groups[i].opts === it.opts) { g = groups[i]; break; }
-      if (!g) { g = { opts: it.opts, slots: [] }; groups.push(g); }
+      for (var i = 0; i < groups.length; i++) if (groups[i].key === it.key) { g = groups[i]; break; }
+      if (!g) { g = { key: it.key, opts: it.opts, slots: [] }; groups.push(g); }
       if (g.slots.indexOf(it.slot) === -1) g.slots.push(it.slot);
     });
     groups.forEach(function (g) { runAuction(g.slots, g.opts); });

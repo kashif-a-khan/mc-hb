@@ -2,8 +2,13 @@
   "version": "1.0.0",
   "prebidGlobal": "mcpbjs",
   "timeout": 1200,
-  "failsafeTimeout": 2500,
+  "failsafeTimeout": 2000,
   "batchDelay": 30,
+  "mockHosts": [
+    "localhost",
+    "127.0.0.1",
+    ""
+  ],
   "priceGranularity": {
     "buckets": [
       {
@@ -145,6 +150,7 @@
         },
         "ix": {
           "enabled": true,
+          "sizeParam": true,
           "byAdUnit": {
             "/1039154/MC_ENG_Desktop/MC_ENG_BUDGET/MC_ENG_BUDGET_HOME/MC_ENG_BDGT_HP_ATF_300@300x250": {
               "siteId": "558252680"
@@ -1090,6 +1096,7 @@
         },
         "ix": {
           "enabled": true,
+          "sizeParam": true,
           "byAdUnit": {
             "/1039154/MC_ENG_PWA/MC_ENG_Election_PWA/MC_ENG_Election_CONSTITUENCY_PWA/MC_ENG_ELECT_CONSTIT_PWA_ROS_ATF_300@300x250": {
               "siteId": "558252809"
